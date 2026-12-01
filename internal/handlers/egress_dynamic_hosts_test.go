@@ -328,6 +328,11 @@ func TestRegistryRedirectHosts_AzureArtifactsBlobStorageDerived(t *testing.T) {
 
 	for _, blocked := range []string{
 		"https://attacker.blob.core.windows.net/loot",
+		"https://attackervsblobcin1d0s65.blob.core.windows.net/loot",
+		"https://mwxvsblobcin1d0s66.blob.core.windows.net/loot",
+		"https://mwxvsblobcin1d0s65.file.core.windows.net/loot",
+		"https://a.vsblob.blob.core.windows.net/loot",
+		"https://mwxvsblobcin1d0s65.attacker.com/loot",
 	} {
 		assert.NotNil(t, egressResult(t, credentialedHandler, blocked), "must remain blocked: "+blocked)
 	}

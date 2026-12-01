@@ -1132,7 +1132,9 @@ func TestValidateRegistryRedirectDerivations_RejectsUnmatchableEntries(t *testin
 		"glob credential host":      {CredentialHost: "*.example.com", Derived: []string{"cdn.example.com"}},
 		"no derived hosts":          {CredentialHost: "example.com"},
 		"empty derived host":        {CredentialHost: "example.com", Derived: []string{""}},
-		"glob derived host":         {CredentialHost: "example.com", Derived: []string{"*.cdn.example.com"}},
+		"bare glob derived label":   {CredentialHost: "example.com", Derived: []string{"*.cdn.example.com"}},
+		"glob past first label":     {CredentialHost: "example.com", Derived: []string{"cdn.*cdn*.example.com"}},
+		"glob over a TLD":           {CredentialHost: "example.com", Derived: []string{"*cdn*.com"}},
 		"leading-dot derived host":  {CredentialHost: "example.com", Derived: []string{".cdn.example.com"}},
 		"glob in second derivation": {CredentialHost: "example.com", Derived: []string{"cdn.example.com", "cdn[.example.com"}},
 	}

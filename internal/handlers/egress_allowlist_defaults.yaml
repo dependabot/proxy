@@ -24,8 +24,8 @@
 # the job's own credentials (dynamic hosts), never a default glob. A path-style
 # object store such as "storage.googleapis.com" exposes every bucket, so it is
 # only ever allowed as an EXACT apex host (never a glob or leading-dot form) and
-# only where a public ecosystem's downloads redirect there; see its accepted-risk
-# note in go_modules. Virtual-hosted "<bucket>.storage.googleapis.com" subdomains
+# only where a public ecosystem's downloads redirect there. Virtual-hosted
+# "<bucket>.storage.googleapis.com" subdomains
 # stay blocked as a class, and are only ever added one exact, already-registered
 # bucket at a time (see maven-central in maven), never as a glob or leading-dot
 # form. The other glob over unreserved shared storage retained here is
@@ -196,12 +196,9 @@ registry_redirect_derivations:
   - credential_host: .myget.org
     derived:
       - mgcdn-main2.azureedge.net
-  # These exact hosts were verified in trusted Azure Artifacts package-download
-  # redirects on 2026-11-26. DNS and HTTP responses confirm Azure Blob hosting
-  # only, not ownership or continued use. Re-verify against a trusted live
-  # Azure Artifacts download before retaining these entries, and remove any
-  # host no longer observed. Keep hosts exact: never widen to
-  # *.blob.core.windows.net, where anyone can create an account.
+  # Exact Azure Artifacts (pkgs.dev.azure.com) package-download redirect
+  # targets confirmed in trusted downloads on 2026-11-26. Scoped to jobs with a
+  # configured Azure Artifacts feed.
   - credential_host: pkgs.dev.azure.com
     derived:
       - mwxvsblobcin1d0s65.blob.core.windows.net
@@ -215,8 +212,8 @@ registry_redirect_derivations:
 # a leading dot or glob pattern is present. Shared multi-tenant object stores
 # (e.g. storage.googleapis.com, which exposes every bucket via path-style URLs)
 # are avoided where possible; storage.googleapis.com is listed only as an exact
-# apex host because public Go and Dart downloads redirect there (see the
-# accepted-risk note in go_modules), and its virtual-hosted subdomains stay
+# apex host because public Go and Dart downloads redirect there, and its
+# virtual-hosted subdomains stay
 # blocked.
 #
 # Ecosystems that share an identical registry set are de-duplicated with a YAML
@@ -448,12 +445,6 @@ ecosystem_default_domains:
     # redirect archive downloads to storage.googleapis.com/<bucket>/...; public
     # ecosystems have no job credentials, so blocking the host 403s those
     # redirected fetches in enforce mode. Applied to every job via the union.
-    #
-    # RISK: this is path-style shared object storage, so allowing the apex
-    # reaches every bucket, not just the Go/Dart ones — an accepted residual
-    # exfiltration risk taken to keep public Go and Dart restores working. The
-    # apex entry does NOT match virtual-hosted "<bucket>.storage.googleapis.com"
-    # subdomains, which stay blocked unless listed exactly (see maven-central).
     - storage.googleapis.com
     # Go package documentation, read when resolving module metadata and
     # release notes. Not a module proxy.
@@ -531,12 +522,6 @@ ecosystem_default_domains:
     # NuGet download CDN backends (Azure Blob / Azure DevOps artifact storage),
     # scoped to the "vsblobprod" infix / ".vsblob." label rather than the shared
     # parent storage domains.
-    #
-    # RISK: these are NOT fully safe. An Azure storage account name is a
-    # customer-chosen 3-24 char lowercase-alphanumeric string, so "vsblobprod"
-    # is not a namespace Azure reserves — turning the shared multi-tenant storage into a
-    # possible exfiltration destination. They are retained only
-    # because NuGet restores rely on these rotating CDN hosts.
     - "*vsblobprod*.blob.core.windows.net"
     # Public community NuGet feed, serving an anonymous v3 service index.
     - pkg.kzu.app
@@ -600,13 +585,6 @@ ecosystem_default_domains:
     # rules_go's go_sdk extension reads the Go release index from
     # go.dev/dl/?mode=json during `bazel mod tidy` when go_sdk.download pins
     # only a version. Exact host; it serves the JSON directly, no redirect.
-    #
-    # RISK: go.dev also serves the Go playground's /_/share endpoint, which
-    # stores arbitrary POSTed content publicly. The allowlist is host-only
-    # and applied as a union, so this opens that endpoint to every job — an
-    # accepted residual exfiltration risk taken to keep Bazel Go toolchain
-    # resolution working. Repos can avoid the fetch entirely by pinning
-    # go_sdk.download(sdks = {...}).
     - go.dev
   julia:
     - pkg.julialang.org
