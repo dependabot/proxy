@@ -1936,10 +1936,10 @@ func TestEgressAllowlist_AzureArtifactsRedirectTargetNotLearned(t *testing.T) {
 			download, "https://attacker.example.net/x", "https://attacker.example.net/x"},
 		{"unmatched storage account", config.Credentials{{"type": "python_index", "index-url": feed}},
 			download, "https://other.blob.core.windows.net/x", "https://other.blob.core.windows.net/x"},
-		{"nested storage subdomain", config.Credentials{{"type": "python_index", "index-url": feed}},
-			download, "https://a.b.blob.core.windows.net/x", "https://a.b.blob.core.windows.net/x"},
-		{"Unicode separator creates nested storage subdomain", config.Credentials{{"type": "python_index", "index-url": feed}},
-			download, "https://a\u3002b.blob.core.windows.net/x", "https://a\u3002b.blob.core.windows.net/x"},
+		{"nested matching storage subdomain", config.Credentials{{"type": "python_index", "index-url": feed}},
+			download, "https://a.abcvsblob1.blob.core.windows.net/x", "https://a.abcvsblob1.blob.core.windows.net/x"},
+		{"Unicode separator creates nested matching storage subdomain", config.Credentials{{"type": "python_index", "index-url": feed}},
+			download, "https://a\u3002abcvsblob1.blob.core.windows.net/x", "https://a\u3002abcvsblob1.blob.core.windows.net/x"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
