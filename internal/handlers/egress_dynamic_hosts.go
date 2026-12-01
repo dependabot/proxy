@@ -112,20 +112,15 @@ func registryRedirectTargetSources(creds config.Credentials) []redirectTargetSou
 }
 
 func effectiveURLPort(u *url.URL) string {
-	if port := u.Port(); port != "" {
-		portNumber, err := strconv.Atoi(port)
-		if err != nil || portNumber < 1 || portNumber > 65535 {
-			return ""
-		}
-		return strconv.Itoa(portNumber)
+	port := helpers.NormalizedPort(u)
+	if port == "" && u.Scheme == "" {
+		port = "443"
 	}
-	if u.Scheme == "" || strings.EqualFold(u.Scheme, "https") {
-		return "443"
+	portNumber, err := strconv.Atoi(port)
+	if err != nil || portNumber < 1 || portNumber > 65535 {
+		return ""
 	}
-	if strings.EqualFold(u.Scheme, "http") {
-		return "80"
-	}
-	return ""
+	return strconv.Itoa(portNumber)
 }
 
 func credentialPathScope(u *url.URL, count int) ([]string, bool) {
