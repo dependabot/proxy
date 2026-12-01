@@ -175,9 +175,10 @@ shared_registry_domains:
 #     registry returns an HTTPS redirect to a matching host, that exact host is
 #     allowed for the rest of the job. This also applies to shared hosts in the
 #     sections above.
-#   redirect_source_path_segments: optionally bind redirects to the first N
-#     decoded URL path segments in the configured credential. Useful when the
-#     registry host is shared across tenants and the tenant is in the path.
+#   redirect_source_path_segments: bind redirects to the first N decoded URL
+#     path segments in the configured credential. Required when a host is shared
+#     across tenants and tenant identity is in the URL path. The credential
+#     must include a URL containing those segments; a host alone is insufficient.
 #
 # Every derived host is a constant. Targets whose name embeds a value taken from
 # the credential (e.g. the private ECR layer bucket, which interpolates the

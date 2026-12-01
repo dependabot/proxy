@@ -1880,6 +1880,55 @@ func TestEgressAllowlist_LegacyAzureArtifactsSchemeRelativeCredential(t *testing
 	assert.Nil(t, egressResult(t, h, "https://"+blob+"/package.whl?sig=s"))
 }
 
+func TestEgressAllowlist_LegacyAzureArtifactsTrimmedCredential(t *testing.T) {
+	const feed = "https://myorg.pkgs.visualstudio.com/_packaging/feed/pypi/simple/"
+	const source = "https://myorg.pkgs.visualstudio.com/_packaging/feed/pypi/download/package.whl"
+	const blob = "https://abcvsblob1.blob.core.windows.net/package.whl"
+	const attacker = "https://attacker.example.net/package.whl"
+	h := newEgressHandlerWithCreds(config.Credentials{
+		{"type": "python_index", "index-url": "  " + feed + "  "},
+	})
+	redirectFrom(t, h, source, http.StatusSeeOther, attacker)
+	assert.NotNil(t, egressResult(t, h, attacker), "whitespace must not bypass the target pattern")
+	redirectFrom(t, h, source, http.StatusSeeOther, blob)
+	assert.Nil(t, egressResult(t, h, blob), "trimmed credentials still permit matching targets")
+}
+
+func TestEgressAllowlist_PatternHostFailsClosedWithoutScopedSource(t *testing.T) {
+	const source = "https://myorg.pkgs.visualstudio.com/_packaging/feed/pypi/download/package.whl"
+	const attacker = "https://attacker.example.net/package.whl"
+	h := newEgressHandlerWithCreds(config.Credentials{
+		{"type": "python_index", "index-url": "https://myorg.pkgs.visualstudio.com/_packaging/feed/pypi/simple/"},
+	})
+	h.redirectTargetSources = nil
+	redirectFrom(t, h, source, http.StatusSeeOther, attacker)
+	assert.NotNil(t, egressResult(t, h, attacker), "a missing pattern source must not fall back to unrestricted learning")
+}
+
+func TestEgressAllowlist_AzureArtifactsHostOnlyRequiresScopedURL(t *testing.T) {
+	const source = "https://pkgs.dev.azure.com/MyOrg/project/_packaging/feed/pypi/download/package.whl"
+	const blob = "https://abcvsblob1.blob.core.windows.net/package.whl"
+	tests := []struct {
+		name    string
+		cred    config.Credential
+		allowed bool
+	}{
+		{"host only", config.Credential{"type": "python_index", "host": "pkgs.dev.azure.com"}, false},
+		{"host and scoped URL", config.Credential{"type": "python_index", "host": "pkgs.dev.azure.com", "index-url": "https://pkgs.dev.azure.com/MyOrg/project/_packaging/feed/pypi/simple/"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newEgressHandlerWithCreds(config.Credentials{tt.cred})
+			redirectFrom(t, h, source, http.StatusSeeOther, blob)
+			if tt.allowed {
+				assert.Nil(t, egressResult(t, h, blob))
+			} else {
+				assert.NotNil(t, egressResult(t, h, blob))
+			}
+		})
+	}
+}
+
 func TestEgressAllowlist_AzureArtifactsUnicodeDotHostRestricted(t *testing.T) {
 	const feedHost = "myorg.pkgs.visualstudio\u3002com"
 	const attacker = "https://attacker.example.net/package.whl"
@@ -1950,6 +1999,10 @@ func TestEgressAllowlist_AzureArtifactsRedirectTargetNotLearned(t *testing.T) {
 			download, "https://a\u3002abcvsblob1.blob.core.windows.net/x", "https://a\u3002abcvsblob1.blob.core.windows.net/x"},
 		{"different organization on shared host", config.Credentials{{"type": "python_index", "index-url": feed}},
 			"https://pkgs.dev.azure.com/OtherOrg/project/_packaging/feed/pypi/download/x.whl", blobTarget, blobTarget},
+		{"organization path traversal", config.Credentials{{"type": "python_index", "index-url": feed}},
+			"https://pkgs.dev.azure.com/MyOrg/%2e%2e/OtherOrg/x.whl", blobTarget, blobTarget},
+		{"encoded path separator traversal", config.Credentials{{"type": "python_index", "index-url": feed}},
+			"https://pkgs.dev.azure.com/MyOrg/%2e%2e%2fOtherOrg/x.whl", blobTarget, blobTarget},
 		{"different port from default credential port", config.Credentials{{"type": "python_index", "index-url": feed}},
 			"https://pkgs.dev.azure.com:8443/MyOrg/project/_packaging/feed/pypi/download/x.whl", blobTarget, blobTarget},
 		{"different port from explicit credential port", config.Credentials{{"type": "python_index", "index-url": "https://pkgs.dev.azure.com:8443/MyOrg/project/_packaging/feed/pypi/simple/"}},

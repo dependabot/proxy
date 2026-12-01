@@ -81,7 +81,7 @@ func registryRedirectTargetSources(creds config.Credentials) []redirectTargetSou
 	var sources []redirectTargetSource
 	for _, credential := range creds {
 		for _, key := range credentialHostKeys {
-			value := credential.GetString(key)
+			value := strings.TrimSpace(credential.GetString(key))
 			if value == "" {
 				continue
 			}

@@ -96,13 +96,28 @@ func NewEgressAllowlistHandler(cfg *config.Config, env config.ProxyEnvSettings, 
 	// Public registries and GitHub hosts are excluded as redirect sources: they
 	// serve user-published content, so they are not trusted to vouch for an
 	// arbitrary destination.
-	for _, host := range credentialHosts(cfg.Credentials) {
+	credentialHosts := credentialHosts(cfg.Credentials)
+	for _, host := range credentialHosts {
 		host, ok := normalizeHostname(host)
 		if ok && host != "" && !h.isStaticallyAllowed(host) {
 			h.redirectSources = append(h.redirectSources, host)
 		}
 	}
 	h.redirectTargetSources = registryRedirectTargetSources(cfg.Credentials)
+	for _, host := range credentialHosts {
+		host, ok := normalizeHostname(host)
+		if !ok {
+			continue
+		}
+		for _, derivation := range registryRedirectDerivations {
+			if derivation.RedirectSourcePathSegments == 0 || len(derivation.RedirectTargetPatterns) == 0 || !derivation.matches(host) {
+				continue
+			}
+			if !slices.ContainsFunc(h.redirectTargetSources, func(source redirectTargetSource) bool { return source.host == host }) {
+				logging.RequestLogf(nil, "* egress redirect learning for %s requires a credential URL with at least %d tenant path segment(s)", host, derivation.RedirectSourcePathSegments)
+			}
+		}
+	}
 	return h
 }
 
@@ -183,7 +198,10 @@ func (h *EgressAllowlistHandler) HandleResponse(rsp *http.Response, proxyCtx *go
 		return rsp
 	}
 	privateRegistry := h.isRedirectSource(source) && !h.isStaticallyAllowed(source)
-	targetPatterns, hasPatternRule := h.redirectTargetPatternsForSource(proxyCtx.Req.URL, source)
+	targetPatterns := h.redirectTargetPatternsForSource(proxyCtx.Req.URL, source)
+	hasPatternRule := slices.ContainsFunc(registryRedirectDerivations, func(d registryRedirectDerivation) bool {
+		return len(d.RedirectTargetPatterns) > 0 && d.matches(source)
+	})
 	if hasPatternRule && len(targetPatterns) == 0 {
 		return rsp
 	}
@@ -240,26 +258,32 @@ func (h *EgressAllowlistHandler) isRedirectSource(host string) bool {
 	return false
 }
 
-func (h *EgressAllowlistHandler) redirectTargetPatternsForSource(requestURL *url.URL, host string) ([]string, bool) {
+func (h *EgressAllowlistHandler) redirectTargetPatternsForSource(requestURL *url.URL, host string) []string {
 	var patterns []string
-	matchedRule := false
 	requestPort := effectiveURLPort(requestURL)
+	if requestPort == "" {
+		return nil
+	}
 	for _, source := range h.redirectTargetSources {
 		if !helpers.AreHostnamesEqual(host, source.host) {
 			continue
 		}
-		matchedRule = true
 		if requestPort != source.port || !pathScopeMatches(requestURL, source.pathSegments) {
 			continue
 		}
 		patterns = append(patterns, source.patterns...)
 	}
-	return patterns, matchedRule
+	return patterns
 }
 
 func pathScopeMatches(requestURL *url.URL, expected []string) bool {
 	if len(expected) == 0 {
 		return true
+	}
+	for _, segment := range strings.Split(strings.ReplaceAll(requestURL.Path, `\`, "/"), "/") {
+		if segment == "." || segment == ".." {
+			return false
+		}
 	}
 	actual, ok := credentialPathScope(requestURL, len(expected))
 	if !ok {
