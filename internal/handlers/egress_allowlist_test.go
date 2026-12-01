@@ -1133,6 +1133,9 @@ func TestValidateRegistryRedirectDerivations_RejectsUnmatchableEntries(t *testin
 		"single-label target domain": {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*x*.com"}},
 		"leading-dot target":         {CredentialHost: "example.com", RedirectTargetPatterns: []string{".example.com"}},
 		"upper-case target":          {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*X*.example.com"}},
+		"backslash in target domain": {CredentialHost: "example.com", RedirectTargetPatterns: []string{`*cdn*.storage\escape.example.com`}},
+		"empty target domain label":  {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn*.storage..example.com"}},
+		"negative source path scope": {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn*.storage.example.com"}, RedirectSourcePathSegments: -1},
 		"empty derived host":         {CredentialHost: "example.com", Derived: []string{""}},
 		"glob derived host":          {CredentialHost: "example.com", Derived: []string{"*.cdn.example.com"}},
 		"leading-dot derived host":   {CredentialHost: "example.com", Derived: []string{".cdn.example.com"}},
@@ -1834,6 +1837,14 @@ func TestEgressAllowlist_AzureArtifactsRedirectTargetAllowed(t *testing.T) {
 	redirectFrom(t, schemeRelative, "https://pkgs.dev.azure.com/MyOrg/guid/_packaging/guid/pypi/download/x.whl",
 		http.StatusSeeOther, "https://"+blob+"/x.whl?sig=s")
 	assert.Nil(t, egressResult(t, schemeRelative, "https://"+blob+"/x.whl?sig=s"))
+
+	customPort := newEgressHandlerWithCreds(config.Credentials{
+		{"type": "python_index", "index-url": "https://pkgs.dev.azure.com:8443/MyOrg/MyProject/_packaging/feed/pypi/simple/"},
+	})
+	customPortTarget := "https://" + blob + "/custom-port.whl?sig=s"
+	redirectFrom(t, customPort, "https://pkgs.dev.azure.com:8443/MyOrg/guid/_packaging/guid/pypi/download/x.whl",
+		http.StatusSeeOther, customPortTarget)
+	assert.Nil(t, egressResult(t, customPort, customPortTarget), "the configured effective port is trusted")
 }
 
 func TestEgressAllowlist_LegacyAzureArtifactsRedirectTargetRestricted(t *testing.T) {
@@ -1937,6 +1948,12 @@ func TestEgressAllowlist_AzureArtifactsRedirectTargetNotLearned(t *testing.T) {
 			download, "https://a.abcvsblob1.blob.core.windows.net/x", "https://a.abcvsblob1.blob.core.windows.net/x"},
 		{"Unicode separator creates nested matching storage subdomain", config.Credentials{{"type": "python_index", "index-url": feed}},
 			download, "https://a\u3002abcvsblob1.blob.core.windows.net/x", "https://a\u3002abcvsblob1.blob.core.windows.net/x"},
+		{"different organization on shared host", config.Credentials{{"type": "python_index", "index-url": feed}},
+			"https://pkgs.dev.azure.com/OtherOrg/project/_packaging/feed/pypi/download/x.whl", blobTarget, blobTarget},
+		{"different port from default credential port", config.Credentials{{"type": "python_index", "index-url": feed}},
+			"https://pkgs.dev.azure.com:8443/MyOrg/project/_packaging/feed/pypi/download/x.whl", blobTarget, blobTarget},
+		{"different port from explicit credential port", config.Credentials{{"type": "python_index", "index-url": "https://pkgs.dev.azure.com:8443/MyOrg/project/_packaging/feed/pypi/simple/"}},
+			"https://pkgs.dev.azure.com/MyOrg/project/_packaging/feed/pypi/download/x.whl", blobTarget, blobTarget},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

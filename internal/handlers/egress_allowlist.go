@@ -3,6 +3,7 @@ package handlers
 import (
 	"net"
 	"net/http"
+	"net/url"
 	"path"
 	"slices"
 	"strconv"
@@ -60,10 +61,9 @@ type EgressAllowlistHandler struct {
 	// the static allowlist, i.e. the customer's own private registries. Only
 	// redirects issued by these hosts teach the allowlist a new target.
 	redirectSources []string
-	// redirectTargetPatterns maps a job credential host to the
-	// redirect_target_patterns globs from registry_redirect_derivations. A redirect
-	// from that host teaches its exact target only if the target matches one.
-	redirectTargetPatterns map[string][]string
+	// redirectTargetSources retain the credential authority and optional path
+	// scope needed to authorize redirect_target_patterns.
+	redirectTargetSources []redirectTargetSource
 	// redirectTargets are the exact hosts learned from redirects issued by a
 	// redirectSource, such as the per-instance S3 bucket a self-hosted
 	// Artifactory sends presigned downloads to. Guarded by redirectMu because
@@ -102,7 +102,7 @@ func NewEgressAllowlistHandler(cfg *config.Config, env config.ProxyEnvSettings, 
 			h.redirectSources = append(h.redirectSources, host)
 		}
 	}
-	h.redirectTargetPatterns = registryRedirectTargetPatterns(credentialHosts(cfg.Credentials))
+	h.redirectTargetSources = registryRedirectTargetSources(cfg.Credentials)
 	return h
 }
 
@@ -183,7 +183,10 @@ func (h *EgressAllowlistHandler) HandleResponse(rsp *http.Response, proxyCtx *go
 		return rsp
 	}
 	privateRegistry := h.isRedirectSource(source) && !h.isStaticallyAllowed(source)
-	targetPatterns := h.redirectTargetPatterns[source]
+	targetPatterns, hasPatternRule := h.redirectTargetPatternsForSource(proxyCtx.Req.URL, source)
+	if hasPatternRule && len(targetPatterns) == 0 {
+		return rsp
+	}
 	if !privateRegistry && len(targetPatterns) == 0 {
 		return rsp
 	}
@@ -235,6 +238,39 @@ func (h *EgressAllowlistHandler) isRedirectSource(host string) bool {
 		}
 	}
 	return false
+}
+
+func (h *EgressAllowlistHandler) redirectTargetPatternsForSource(requestURL *url.URL, host string) ([]string, bool) {
+	var patterns []string
+	matchedRule := false
+	requestPort := effectiveURLPort(requestURL)
+	for _, source := range h.redirectTargetSources {
+		if !helpers.AreHostnamesEqual(host, source.host) {
+			continue
+		}
+		matchedRule = true
+		if requestPort != source.port || !pathScopeMatches(requestURL, source.pathSegments) {
+			continue
+		}
+		patterns = append(patterns, source.patterns...)
+	}
+	return patterns, matchedRule
+}
+
+func pathScopeMatches(requestURL *url.URL, expected []string) bool {
+	if len(expected) == 0 {
+		return true
+	}
+	actual, ok := credentialPathScope(requestURL, len(expected))
+	if !ok {
+		return false
+	}
+	for i := range expected {
+		if !strings.EqualFold(actual[i], expected[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // normalizeHostname lower-cases host, drops an absolute-DNS trailing dot, and

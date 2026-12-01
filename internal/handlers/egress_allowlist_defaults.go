@@ -101,6 +101,9 @@ func validateRegistryRedirectDerivations(derivations []registryRedirectDerivatio
 		if len(d.Derived) == 0 && len(d.RedirectTargetPatterns) == 0 {
 			return fmt.Errorf("credential_host %q has no derived hosts or redirect targets", d.CredentialHost)
 		}
+		if d.RedirectSourcePathSegments < 0 || (d.RedirectSourcePathSegments > 0 && len(d.RedirectTargetPatterns) == 0) {
+			return fmt.Errorf("credential_host %q has invalid redirect_source_path_segments", d.CredentialHost)
+		}
 		for _, pattern := range d.RedirectTargetPatterns {
 			if err := validateRedirectTargetPattern(pattern); err != nil {
 				return fmt.Errorf("redirect target %q (credential_host %q): %w", pattern, d.CredentialHost, err)
@@ -132,6 +135,16 @@ func validateRedirectTargetPattern(pattern string) error {
 	}
 	if strings.ContainsAny(labelPattern, `[]\`) {
 		return fmt.Errorf("label glob %q may use only * and ?", labelPattern)
+	}
+	for _, label := range strings.Split(domain, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return fmt.Errorf("domain %q must contain valid DNS labels", domain)
+		}
+		for _, c := range label {
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+				return fmt.Errorf("domain %q must contain valid DNS labels", domain)
+			}
+		}
 	}
 	if strings.Trim(labelPattern, "*?") == "" {
 		return fmt.Errorf("label glob %q must contain a literal character", labelPattern)

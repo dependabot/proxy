@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"fmt"
+	"net/url"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/dependabot/proxy/internal/config"
@@ -27,9 +29,17 @@ var ecrHostPattern = regexp.MustCompile(`^[0-9]{12}\.dkr\.ecr\.([a-z0-9-]+)\.ama
 type registryRedirectDerivation struct {
 	// CredentialHost matches exactly, or, with a leading dot, any subdomain of
 	// that domain but not the apex.
-	CredentialHost         string   `yaml:"credential_host"`
-	Derived                []string `yaml:"derived"`
-	RedirectTargetPatterns []string `yaml:"redirect_target_patterns"`
+	CredentialHost             string   `yaml:"credential_host"`
+	Derived                    []string `yaml:"derived"`
+	RedirectTargetPatterns     []string `yaml:"redirect_target_patterns"`
+	RedirectSourcePathSegments int      `yaml:"redirect_source_path_segments"`
+}
+
+type redirectTargetSource struct {
+	host         string
+	port         string
+	pathSegments []string
+	patterns     []string
 }
 
 // registryRedirectDerivations is loaded from the registry_redirect_derivations
@@ -65,22 +75,76 @@ func registryRedirectHosts(credHosts []string) []string {
 	return hosts
 }
 
-// registryRedirectTargetPatterns maps each job credential host to the
-// redirect_target_patterns patterns its derivations allow it to redirect to.
-func registryRedirectTargetPatterns(credHosts []string) map[string][]string {
-	patterns := make(map[string][]string)
-	for _, h := range credHosts {
-		h, ok := normalizeHostname(h)
-		if !ok || h == "" {
-			continue
-		}
-		for _, derivation := range registryRedirectDerivations {
-			if len(derivation.RedirectTargetPatterns) > 0 && derivation.matches(h) {
-				patterns[h] = append(patterns[h], derivation.RedirectTargetPatterns...)
+// registryRedirectTargetSources retains each configured credential URL's
+// authority and optional path scope for redirect-pattern matching.
+func registryRedirectTargetSources(creds config.Credentials) []redirectTargetSource {
+	var sources []redirectTargetSource
+	for _, credential := range creds {
+		for _, key := range credentialHostKeys {
+			value := credential.GetString(key)
+			if value == "" {
+				continue
+			}
+			u, err := helpers.ParseURLLax(value)
+			if err != nil {
+				continue
+			}
+			host, ok := normalizeHostname(u.Hostname())
+			if !ok || host == "" {
+				continue
+			}
+			for _, derivation := range registryRedirectDerivations {
+				if len(derivation.RedirectTargetPatterns) == 0 || !derivation.matches(host) {
+					continue
+				}
+				segments, ok := credentialPathScope(u, derivation.RedirectSourcePathSegments)
+				if !ok {
+					continue
+				}
+				sources = append(sources, redirectTargetSource{
+					host: host, port: effectiveURLPort(u), pathSegments: segments,
+					patterns: derivation.RedirectTargetPatterns,
+				})
 			}
 		}
 	}
-	return patterns
+	return sources
+}
+
+func effectiveURLPort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		portNumber, err := strconv.Atoi(port)
+		if err != nil || portNumber < 1 || portNumber > 65535 {
+			return ""
+		}
+		return strconv.Itoa(portNumber)
+	}
+	if u.Scheme == "" || strings.EqualFold(u.Scheme, "https") {
+		return "443"
+	}
+	if strings.EqualFold(u.Scheme, "http") {
+		return "80"
+	}
+	return ""
+}
+
+func credentialPathScope(u *url.URL, count int) ([]string, bool) {
+	if count == 0 {
+		return nil, true
+	}
+	parts := strings.Split(strings.TrimPrefix(u.EscapedPath(), "/"), "/")
+	if len(parts) < count {
+		return nil, false
+	}
+	segments := make([]string, count)
+	for i := range count {
+		segment, err := url.PathUnescape(parts[i])
+		if err != nil || segment == "" || segment == "." || segment == ".." || strings.ContainsAny(segment, "/\\") {
+			return nil, false
+		}
+		segments[i] = segment
+	}
+	return segments, true
 }
 
 // matchesRedirectTargetPattern reports whether host matches a

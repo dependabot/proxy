@@ -175,6 +175,9 @@ shared_registry_domains:
 #     registry returns an HTTPS redirect to a matching host, that exact host is
 #     allowed for the rest of the job. This also applies to shared hosts in the
 #     sections above.
+#   redirect_source_path_segments: optionally bind redirects to the first N
+#     decoded URL path segments in the configured credential. Useful when the
+#     registry host is shared across tenants and the tenant is in the path.
 #
 # Every derived host is a constant. Targets whose name embeds a value taken from
 # the credential (e.g. the private ECR layer bucket, which interpolates the
@@ -206,6 +209,7 @@ registry_redirect_derivations:
   # Azure Artifacts feeds redirect package downloads to Azure Blob storage
   # accounts whose names rotate per download (e.g. mwxvsblobcin1d0s65).
   - credential_host: pkgs.dev.azure.com
+    redirect_source_path_segments: 1
     redirect_target_patterns:
       - "*vsblob*.blob.core.windows.net"
   - credential_host: .pkgs.visualstudio.com
