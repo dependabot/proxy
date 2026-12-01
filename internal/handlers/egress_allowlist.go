@@ -3,8 +3,8 @@ package handlers
 import (
 	"net"
 	"net/http"
-	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,10 +60,10 @@ type EgressAllowlistHandler struct {
 	// the static allowlist, i.e. the customer's own private registries. Only
 	// redirects issued by these hosts teach the allowlist a new target.
 	redirectSources []string
-	// azureArtifactsSources are the job's Azure Artifacts feeds. Redirects from
-	// these feeds are subject to the Azure storage target restriction, whether
-	// or not their hosts are also generic redirect sources.
-	azureArtifactsSources []azureArtifactsSource
+	// redirectTargetPatterns maps a job credential host to the
+	// redirect_targets globs from registry_redirect_derivations. A redirect
+	// from that host teaches its exact target only if the target matches one.
+	redirectTargetPatterns map[string][]string
 	// redirectTargets are the exact hosts learned from redirects issued by a
 	// redirectSource, such as the per-instance S3 bucket a self-hosted
 	// Artifactory sends presigned downloads to. Guarded by redirectMu because
@@ -102,7 +102,7 @@ func NewEgressAllowlistHandler(cfg *config.Config, env config.ProxyEnvSettings, 
 			h.redirectSources = append(h.redirectSources, host)
 		}
 	}
-	h.azureArtifactsSources = azureArtifactsSources(cfg.Credentials)
+	h.redirectTargetPatterns = registryRedirectTargetPatterns(credentialHosts(cfg.Credentials))
 	return h
 }
 
@@ -163,9 +163,9 @@ func (h *EgressAllowlistHandler) recordHost(host string, allowed, blockEnforced 
 // from the registry host. The registry is configured in the job's credentials,
 // so the destination it chooses is trusted for the remainder of the job.
 //
-// Azure Artifacts feeds are handled separately as well: a redirect from a
-// configured feed teaches only the exact Azure Blob or vsblob host that package
-// downloads are sent to.
+// A credential host with redirect_targets in registry_redirect_derivations is
+// also a source, even when statically allowed (e.g. a shared host such as
+// pkgs.dev.azure.com), but it teaches only targets matching those patterns.
 func (h *EgressAllowlistHandler) HandleResponse(rsp *http.Response, proxyCtx *goproxy.ProxyCtx) *http.Response {
 	if !h.observe && !h.enforce {
 		return rsp
@@ -183,8 +183,8 @@ func (h *EgressAllowlistHandler) HandleResponse(rsp *http.Response, proxyCtx *go
 		return rsp
 	}
 	privateRegistry := h.isRedirectSource(source) && !h.isStaticallyAllowed(source)
-	azureArtifacts := h.isAzureArtifactsRedirectSource(source, proxyCtx.Req.URL.EscapedPath())
-	if !privateRegistry && !azureArtifacts {
+	targetPatterns := h.redirectTargetPatterns[source]
+	if !privateRegistry && len(targetPatterns) == 0 {
 		return rsp
 	}
 	location := rsp.Header.Get("Location")
@@ -204,9 +204,11 @@ func (h *EgressAllowlistHandler) HandleResponse(rsp *http.Response, proxyCtx *go
 	if host == "" || net.ParseIP(host) != nil || h.isAllowed(host) {
 		return rsp
 	}
-	// Redirects from Azure Artifacts feeds are restricted to known download
-	// storage backends, even when their hosts are generic redirect sources.
-	if azureArtifacts && !isAzureArtifactsStorageHost(host) {
+	// A source with redirect_targets may only teach hosts matching them, even
+	// when it is also a private registry.
+	if len(targetPatterns) > 0 && !slices.ContainsFunc(targetPatterns, func(pattern string) bool {
+		return matchesRedirectTargetPattern(host, pattern)
+	}) {
 		return rsp
 	}
 
@@ -235,53 +237,9 @@ func (h *EgressAllowlistHandler) isRedirectSource(host string) bool {
 	return false
 }
 
-// azureArtifactsSource is an Azure Artifacts feed configured for the job.
-// pkgs.dev.azure.com is shared by every Azure DevOps organization, so org is
-// the first path segment that a request must match. For
-// <org>.pkgs.visualstudio.com the organization is in the host and org is empty.
-type azureArtifactsSource struct {
-	host string
-	org  string
-}
-
-func azureArtifactsSources(creds config.Credentials) []azureArtifactsSource {
-	var sources []azureArtifactsSource
-	for _, c := range creds {
-		for _, key := range credentialHostKeys {
-			if source, ok := azureArtifactsSourceFromValue(c.GetString(key)); ok {
-				sources = append(sources, source)
-			}
-		}
-	}
-	return sources
-}
-
-func azureArtifactsSourceFromValue(v string) (azureArtifactsSource, bool) {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return azureArtifactsSource{}, false
-	}
-	u, err := helpers.ParseURLLax(v)
-	if err != nil {
-		return azureArtifactsSource{}, false
-	}
-	host, ok := normalizeHostname(u.Hostname())
-	if !ok {
-		return azureArtifactsSource{}, false
-	}
-	switch {
-	case host == azureDevOpsPackagesHost:
-		org, ok := azureDevOpsOrganization(u.EscapedPath())
-		if !ok {
-			return azureArtifactsSource{}, false
-		}
-		return azureArtifactsSource{host: host, org: org}, true
-	case isSingleLabelSubdomain(host, visualStudioPackagesDomain):
-		return azureArtifactsSource{host: host}, true
-	}
-	return azureArtifactsSource{}, false
-}
-
+// normalizeHostname lower-cases host, drops an absolute-DNS trailing dot, and
+// converts Unicode forms to ASCII as the transport does, so that a separator
+// such as U+3002 cannot hide a label boundary from the allowlist.
 func normalizeHostname(host string) (string, bool) {
 	for i := 0; i < len(host); i++ {
 		if host[i] >= utf8.RuneSelf {
@@ -293,63 +251,6 @@ func normalizeHostname(host string) (string, bool) {
 		}
 	}
 	return strings.TrimSuffix(strings.ToLower(host), "."), true
-}
-
-func (h *EgressAllowlistHandler) isAzureArtifactsRedirectSource(host, requestPath string) bool {
-	for _, source := range h.azureArtifactsSources {
-		if !helpers.AreHostnamesEqual(host, source.host) {
-			continue
-		}
-		if source.org == "" {
-			// Legacy Azure Artifacts feeds encode the organization in the host.
-			// Match them by host even for root or rejected paths so their redirect
-			// destinations still receive the Azure storage restriction.
-			return true
-		}
-		org, ok := azureDevOpsOrganization(requestPath)
-		if !ok {
-			return false
-		}
-		// Azure DevOps organization names are case-insensitive.
-		if strings.EqualFold(org, source.org) {
-			return true
-		}
-	}
-	return false
-}
-
-func azureDevOpsOrganization(escapedPath string) (string, bool) {
-	canonicalPath, ok := helpers.CanonicalPath(escapedPath)
-	if !ok {
-		return "", false
-	}
-	segment := firstPathSegment(canonicalPath)
-	if segment == "" {
-		return "", false
-	}
-	org, err := url.PathUnescape(segment)
-	if err != nil || org == "" {
-		return "", false
-	}
-	return org, true
-}
-
-const (
-	azureDevOpsPackagesHost    = "pkgs.dev.azure.com"
-	visualStudioPackagesDomain = "pkgs.visualstudio.com"
-)
-
-// Match the rotating account label, not a global egress entry. Only the exact
-// destination in the configured organization's redirect is learned.
-func isAzureArtifactsStorageHost(host string) bool {
-	const domain = "blob.core.windows.net"
-	return isSingleLabelSubdomain(host, domain) && hostMatchesAllowlistEntry(host, "*vsblob*."+domain)
-}
-
-// isSingleLabelSubdomain reports whether host is exactly "<label>.<domain>".
-func isSingleLabelSubdomain(host, domain string) bool {
-	label, ok := strings.CutSuffix(strings.ToLower(host), "."+domain)
-	return ok && label != "" && !strings.Contains(label, ".")
 }
 
 func (h *EgressAllowlistHandler) isStaticallyAllowed(host string) bool {

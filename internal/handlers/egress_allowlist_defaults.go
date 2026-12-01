@@ -87,7 +87,8 @@ func init() {
 // validateRegistryRedirectDerivations rejects derivations that dynamic-host
 // matching cannot honour. Derived hosts are matched exactly, so a glob or
 // leading-dot entry there would silently never match; a glob in credentialHost
-// would be compared literally and likewise never fire.
+// would be compared literally and likewise never fire. redirect_targets must be
+// a single-label glob over a literal domain; see validateRedirectTargetPattern.
 func validateRegistryRedirectDerivations(derivations []registryRedirectDerivation) error {
 	for _, d := range derivations {
 		if d.CredentialHost == "" || d.CredentialHost == "." {
@@ -96,8 +97,13 @@ func validateRegistryRedirectDerivations(derivations []registryRedirectDerivatio
 		if isGlobPattern(d.CredentialHost) {
 			return fmt.Errorf("credential_host %q must be an exact host or a leading-dot domain, not a glob", d.CredentialHost)
 		}
-		if len(d.Derived) == 0 {
-			return fmt.Errorf("credential_host %q has no derived hosts", d.CredentialHost)
+		if len(d.Derived) == 0 && len(d.RedirectTargets) == 0 {
+			return fmt.Errorf("credential_host %q has no derived hosts or redirect targets", d.CredentialHost)
+		}
+		for _, pattern := range d.RedirectTargets {
+			if err := validateRedirectTargetPattern(pattern); err != nil {
+				return fmt.Errorf("redirect target %q (credential_host %q): %w", pattern, d.CredentialHost, err)
+			}
 		}
 		for _, host := range d.Derived {
 			if host == "" {
@@ -109,6 +115,30 @@ func validateRegistryRedirectDerivations(derivations []registryRedirectDerivatio
 		}
 	}
 	return nil
+}
+
+// validateRedirectTargetPattern requires "<label glob>.<literal domain>" where
+// the domain has at least two labels and the label glob uses only "*" and "?"
+// around at least one literal character. Character classes and escapes are
+// rejected so that the literal cannot be hidden inside one (e.g. "[a-z]*").
+func validateRedirectTargetPattern(pattern string) error {
+	labelPattern, domain, ok := strings.Cut(pattern, ".")
+	if !ok || labelPattern == "" || !strings.Contains(domain, ".") || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") {
+		return fmt.Errorf("must be a single-label glob over a domain of at least two labels")
+	}
+	if isGlobPattern(domain) {
+		return fmt.Errorf("domain %q must be literal", domain)
+	}
+	if strings.ContainsAny(labelPattern, `[]\`) {
+		return fmt.Errorf("label glob %q may use only * and ?", labelPattern)
+	}
+	if strings.Trim(labelPattern, "*?") == "" {
+		return fmt.Errorf("label glob %q must contain a literal character", labelPattern)
+	}
+	if pattern != strings.ToLower(pattern) {
+		return fmt.Errorf("must be lower-case")
+	}
+	return validateGlobPattern(labelPattern)
 }
 
 // validateGlobDefaults panics if any glob entry is not a valid path.Match

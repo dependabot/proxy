@@ -1122,14 +1122,21 @@ func TestValidateRegistryRedirectDerivations_RejectsUnmatchableEntries(t *testin
 	// Derived hosts join the dynamic hosts, which are matched exactly, so a glob
 	// or leading-dot entry would silently never match.
 	cases := map[string]registryRedirectDerivation{
-		"empty credential host":     {CredentialHost: "", Derived: []string{"cdn.example.com"}},
-		"bare dot credential host":  {CredentialHost: ".", Derived: []string{"cdn.example.com"}},
-		"glob credential host":      {CredentialHost: "*.example.com", Derived: []string{"cdn.example.com"}},
-		"no derived hosts":          {CredentialHost: "example.com"},
-		"empty derived host":        {CredentialHost: "example.com", Derived: []string{""}},
-		"glob derived host":         {CredentialHost: "example.com", Derived: []string{"*.cdn.example.com"}},
-		"leading-dot derived host":  {CredentialHost: "example.com", Derived: []string{".cdn.example.com"}},
-		"glob in second derivation": {CredentialHost: "example.com", Derived: []string{"cdn.example.com", "cdn[.example.com"}},
+		"empty credential host":      {CredentialHost: "", Derived: []string{"cdn.example.com"}},
+		"bare dot credential host":   {CredentialHost: ".", Derived: []string{"cdn.example.com"}},
+		"glob credential host":       {CredentialHost: "*.example.com", Derived: []string{"cdn.example.com"}},
+		"no derived hosts":           {CredentialHost: "example.com"},
+		"multi-label target glob":    {CredentialHost: "example.com", RedirectTargets: []string{"*.cdn.*.example.com"}},
+		"wildcard-only target glob":  {CredentialHost: "example.com", RedirectTargets: []string{"*.example.com"}},
+		"character-class target":     {CredentialHost: "example.com", RedirectTargets: []string{"[a-z]*.example.com"}},
+		"escaped target glob":        {CredentialHost: "example.com", RedirectTargets: []string{`\\*x.example.com`}},
+		"single-label target domain": {CredentialHost: "example.com", RedirectTargets: []string{"*x*.com"}},
+		"leading-dot target":         {CredentialHost: "example.com", RedirectTargets: []string{".example.com"}},
+		"upper-case target":          {CredentialHost: "example.com", RedirectTargets: []string{"*X*.example.com"}},
+		"empty derived host":         {CredentialHost: "example.com", Derived: []string{""}},
+		"glob derived host":          {CredentialHost: "example.com", Derived: []string{"*.cdn.example.com"}},
+		"leading-dot derived host":   {CredentialHost: "example.com", Derived: []string{".cdn.example.com"}},
+		"glob in second derivation":  {CredentialHost: "example.com", Derived: []string{"cdn.example.com", "cdn[.example.com"}},
 	}
 	for name, derivation := range cases {
 		assert.Errorf(t, validateRegistryRedirectDerivations([]registryRedirectDerivation{derivation}),
@@ -1139,6 +1146,7 @@ func TestValidateRegistryRedirectDerivations_RejectsUnmatchableEntries(t *testin
 	assert.NoError(t, validateRegistryRedirectDerivations([]registryRedirectDerivation{
 		{CredentialHost: "example.com", Derived: []string{"cdn.example.com"}},
 		{CredentialHost: ".example.org", Derived: []string{"cdn1.example.org", "cdn2.example.org"}},
+		{CredentialHost: "example.net", RedirectTargets: []string{"*cdn?.storage.example.net"}},
 	}))
 }
 
@@ -1804,7 +1812,6 @@ func TestEgressAllowlist_AzureArtifactsRedirectTargetAllowed(t *testing.T) {
 	})
 	require.NotNil(t, egressResult(t, h, "https://"+blob+"/x"), "blocked before the redirect")
 
-	// The download path uses the project GUID rather than its name, and the org is matched case-insensitively.
 	redirectFrom(t, h, "https://pkgs.dev.azure.com/myorg/0f1e2d3c/_packaging/4b5a6978/pypi/download/x/1.0/x-1.0.whl",
 		http.StatusSeeOther, "https://"+blob+"/abc/x-1.0.whl?sv=2019&sig=s")
 
@@ -1922,16 +1929,6 @@ func TestEgressAllowlist_AzureArtifactsRedirectTargetNotLearned(t *testing.T) {
 	}{
 		{"no Azure Artifacts credential", config.Credentials{{"type": "git_source", "host": "github.com"}},
 			download, blobTarget, blobTarget},
-		{"another Azure DevOps organization", config.Credentials{{"type": "python_index", "index-url": feed}},
-			"https://pkgs.dev.azure.com/OtherOrg/guid/_packaging/guid/pypi/download/x.whl", blobTarget, blobTarget},
-		{"literal dot-segment organization traversal", config.Credentials{{"type": "python_index", "index-url": feed}},
-			"https://pkgs.dev.azure.com/MyOrg/../OtherOrg/guid/_packaging/guid/pypi/download/x.whl", blobTarget, blobTarget},
-		{"encoded dot-segment organization traversal", config.Credentials{{"type": "python_index", "index-url": feed}},
-			"https://pkgs.dev.azure.com/MyOrg/%2e%2e/OtherOrg/guid/_packaging/guid/pypi/download/x.whl", blobTarget, blobTarget},
-		{"credential without an organization", config.Credentials{{"type": "python_index", "index-url": "https://pkgs.dev.azure.com"}},
-			download, blobTarget, blobTarget},
-		{"credential with dot-segment organization", config.Credentials{{"type": "python_index", "index-url": "https://pkgs.dev.azure.com/MyOrg/%2e%2e/OtherOrg/feed"}},
-			"https://pkgs.dev.azure.com/OtherOrg/guid/_packaging/guid/pypi/download/x.whl", blobTarget, blobTarget},
 		{"target outside Azure storage", config.Credentials{{"type": "python_index", "index-url": feed}},
 			download, "https://attacker.example.net/x", "https://attacker.example.net/x"},
 		{"unmatched storage account", config.Credentials{{"type": "python_index", "index-url": feed}},
