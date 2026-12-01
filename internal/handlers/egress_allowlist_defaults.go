@@ -87,8 +87,9 @@ func init() {
 // validateRegistryRedirectDerivations rejects derivations that dynamic-host
 // matching cannot honour. Derived hosts are matched exactly, so a glob or
 // leading-dot entry there would silently never match; a glob in credentialHost
-// would be compared literally and likewise never fire. redirect_targets must be
-// a single-label glob over a literal domain; see validateRedirectTargetPattern.
+// would be compared literally and likewise never fire. Each
+// redirect_target_patterns entry must be a single-label glob over a literal
+// domain; see validateRedirectTargetPattern.
 func validateRegistryRedirectDerivations(derivations []registryRedirectDerivation) error {
 	for _, d := range derivations {
 		if d.CredentialHost == "" || d.CredentialHost == "." {
@@ -97,10 +98,10 @@ func validateRegistryRedirectDerivations(derivations []registryRedirectDerivatio
 		if isGlobPattern(d.CredentialHost) {
 			return fmt.Errorf("credential_host %q must be an exact host or a leading-dot domain, not a glob", d.CredentialHost)
 		}
-		if len(d.Derived) == 0 && len(d.RedirectTargets) == 0 {
+		if len(d.Derived) == 0 && len(d.RedirectTargetPatterns) == 0 {
 			return fmt.Errorf("credential_host %q has no derived hosts or redirect targets", d.CredentialHost)
 		}
-		for _, pattern := range d.RedirectTargets {
+		for _, pattern := range d.RedirectTargetPatterns {
 			if err := validateRedirectTargetPattern(pattern); err != nil {
 				return fmt.Errorf("redirect target %q (credential_host %q): %w", pattern, d.CredentialHost, err)
 			}

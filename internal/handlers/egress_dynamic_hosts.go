@@ -21,15 +21,15 @@ var ecrHostPattern = regexp.MustCompile(`^[0-9]{12}\.dkr\.ecr\.([a-z0-9-]+)\.ama
 
 // registryRedirectDerivation maps a credential host to the storage hosts that
 // registry redirects downloads to. Derived hosts are constants allowed up front,
-// so a crafted credential cannot widen the destination. RedirectTargets are
-// single-label globs for rotating hosts: nothing matching them is allowed up
+// so a crafted credential cannot widen the destination. RedirectTargetPatterns
+// are single-label globs for rotating hosts: nothing matching them is allowed up
 // front, only the exact host that the configured registry redirects to.
 type registryRedirectDerivation struct {
 	// CredentialHost matches exactly, or, with a leading dot, any subdomain of
 	// that domain but not the apex.
-	CredentialHost  string   `yaml:"credential_host"`
-	Derived         []string `yaml:"derived"`
-	RedirectTargets []string `yaml:"redirect_targets"`
+	CredentialHost         string   `yaml:"credential_host"`
+	Derived                []string `yaml:"derived"`
+	RedirectTargetPatterns []string `yaml:"redirect_target_patterns"`
 }
 
 // registryRedirectDerivations is loaded from the registry_redirect_derivations
@@ -66,7 +66,7 @@ func registryRedirectHosts(credHosts []string) []string {
 }
 
 // registryRedirectTargetPatterns maps each job credential host to the
-// redirect_targets patterns its derivations allow it to redirect to.
+// redirect_target_patterns patterns its derivations allow it to redirect to.
 func registryRedirectTargetPatterns(credHosts []string) map[string][]string {
 	patterns := make(map[string][]string)
 	for _, h := range credHosts {
@@ -75,16 +75,16 @@ func registryRedirectTargetPatterns(credHosts []string) map[string][]string {
 			continue
 		}
 		for _, derivation := range registryRedirectDerivations {
-			if len(derivation.RedirectTargets) > 0 && derivation.matches(h) {
-				patterns[h] = append(patterns[h], derivation.RedirectTargets...)
+			if len(derivation.RedirectTargetPatterns) > 0 && derivation.matches(h) {
+				patterns[h] = append(patterns[h], derivation.RedirectTargetPatterns...)
 			}
 		}
 	}
 	return patterns
 }
 
-// matchesRedirectTargetPattern reports whether host matches a redirect_targets
-// pattern "<label glob>.<literal domain>". Unlike path.Match alone, the glob
+// matchesRedirectTargetPattern reports whether host matches a
+// redirect_target_patterns entry "<label glob>.<literal domain>". Unlike path.Match alone, the glob
 // covers exactly one DNS label, so "*vsblob*.blob.core.windows.net" does not
 // match "a.xvsblob.blob.core.windows.net". host must already be normalized.
 func matchesRedirectTargetPattern(host, pattern string) bool {

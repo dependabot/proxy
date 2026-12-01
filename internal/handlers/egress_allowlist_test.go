@@ -1126,13 +1126,13 @@ func TestValidateRegistryRedirectDerivations_RejectsUnmatchableEntries(t *testin
 		"bare dot credential host":   {CredentialHost: ".", Derived: []string{"cdn.example.com"}},
 		"glob credential host":       {CredentialHost: "*.example.com", Derived: []string{"cdn.example.com"}},
 		"no derived hosts":           {CredentialHost: "example.com"},
-		"multi-label target glob":    {CredentialHost: "example.com", RedirectTargets: []string{"*.cdn.*.example.com"}},
-		"wildcard-only target glob":  {CredentialHost: "example.com", RedirectTargets: []string{"*.example.com"}},
-		"character-class target":     {CredentialHost: "example.com", RedirectTargets: []string{"[a-z]*.example.com"}},
-		"escaped target glob":        {CredentialHost: "example.com", RedirectTargets: []string{`\\*x.example.com`}},
-		"single-label target domain": {CredentialHost: "example.com", RedirectTargets: []string{"*x*.com"}},
-		"leading-dot target":         {CredentialHost: "example.com", RedirectTargets: []string{".example.com"}},
-		"upper-case target":          {CredentialHost: "example.com", RedirectTargets: []string{"*X*.example.com"}},
+		"multi-label target glob":    {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*.cdn.*.example.com"}},
+		"wildcard-only target glob":  {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*.example.com"}},
+		"character-class target":     {CredentialHost: "example.com", RedirectTargetPatterns: []string{"[a-z]*.example.com"}},
+		"escaped target glob":        {CredentialHost: "example.com", RedirectTargetPatterns: []string{`\\*x.example.com`}},
+		"single-label target domain": {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*x*.com"}},
+		"leading-dot target":         {CredentialHost: "example.com", RedirectTargetPatterns: []string{".example.com"}},
+		"upper-case target":          {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*X*.example.com"}},
 		"empty derived host":         {CredentialHost: "example.com", Derived: []string{""}},
 		"glob derived host":          {CredentialHost: "example.com", Derived: []string{"*.cdn.example.com"}},
 		"leading-dot derived host":   {CredentialHost: "example.com", Derived: []string{".cdn.example.com"}},
@@ -1146,7 +1146,7 @@ func TestValidateRegistryRedirectDerivations_RejectsUnmatchableEntries(t *testin
 	assert.NoError(t, validateRegistryRedirectDerivations([]registryRedirectDerivation{
 		{CredentialHost: "example.com", Derived: []string{"cdn.example.com"}},
 		{CredentialHost: ".example.org", Derived: []string{"cdn1.example.org", "cdn2.example.org"}},
-		{CredentialHost: "example.net", RedirectTargets: []string{"*cdn?.storage.example.net"}},
+		{CredentialHost: "example.net", RedirectTargetPatterns: []string{"*cdn?.storage.example.net"}},
 	}))
 }
 

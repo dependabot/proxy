@@ -61,7 +61,7 @@ type EgressAllowlistHandler struct {
 	// redirects issued by these hosts teach the allowlist a new target.
 	redirectSources []string
 	// redirectTargetPatterns maps a job credential host to the
-	// redirect_targets globs from registry_redirect_derivations. A redirect
+	// redirect_target_patterns globs from registry_redirect_derivations. A redirect
 	// from that host teaches its exact target only if the target matches one.
 	redirectTargetPatterns map[string][]string
 	// redirectTargets are the exact hosts learned from redirects issued by a
@@ -163,8 +163,8 @@ func (h *EgressAllowlistHandler) recordHost(host string, allowed, blockEnforced 
 // from the registry host. The registry is configured in the job's credentials,
 // so the destination it chooses is trusted for the remainder of the job.
 //
-// A credential host with redirect_targets in registry_redirect_derivations is
-// also a source, even when statically allowed (e.g. a shared host such as
+// A credential host with redirect_target_patterns in
+// registry_redirect_derivations is also a source, even when statically allowed (e.g. a shared host such as
 // pkgs.dev.azure.com), but it teaches only targets matching those patterns.
 func (h *EgressAllowlistHandler) HandleResponse(rsp *http.Response, proxyCtx *goproxy.ProxyCtx) *http.Response {
 	if !h.observe && !h.enforce {
@@ -204,8 +204,8 @@ func (h *EgressAllowlistHandler) HandleResponse(rsp *http.Response, proxyCtx *go
 	if host == "" || net.ParseIP(host) != nil || h.isAllowed(host) {
 		return rsp
 	}
-	// A source with redirect_targets may only teach hosts matching them, even
-	// when it is also a private registry.
+	// A source with redirect_target_patterns may only teach hosts matching
+	// them, even when it is also a private registry.
 	if len(targetPatterns) > 0 && !slices.ContainsFunc(targetPatterns, func(pattern string) bool {
 		return matchesRedirectTargetPattern(host, pattern)
 	}) {

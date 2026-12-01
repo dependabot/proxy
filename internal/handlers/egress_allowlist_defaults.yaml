@@ -163,19 +163,18 @@ shared_registry_domains:
 # into the sections above, where it would expose one tenant's content to every
 # job in the world (see add-egress-allowlist-domain).
 #
-#   credential_host: matches a job's credential host exactly, or, with a leading
-#                    dot, any subdomain of that domain but not the apex.
-#   derived:         exact hosts to allow for that job. Glob and leading-dot
-#                    forms are rejected at startup: dynamic hosts are matched
-#                    exactly so that a crafted credential cannot widen them.
-#   redirect_targets: for rotating download hosts that cannot be listed
-#                    exactly. Each is "<label glob>.<literal domain>", e.g.
-#                    "*vsblob*.blob.core.windows.net"; the glob covers one DNS
-#                    label and may use only * and ? around a literal. Nothing is
-#                    allowed up front: when the registry returns an HTTPS
-#                    redirect to a matching host, that exact host is allowed
-#                    for the rest of the job. This also applies to shared hosts
-#                    in the sections above.
+#   credential_host: matches a job's credential host exactly, or, with a
+#     leading dot, any subdomain of that domain but not the apex.
+#   derived: exact hosts to allow for that job. Glob and leading-dot forms are
+#     rejected at startup: dynamic hosts are matched exactly so that a crafted
+#     credential cannot widen them.
+#   redirect_target_patterns: for rotating download hosts that cannot be listed
+#     exactly. Each is "<label glob>.<literal domain>", e.g.
+#     "*vsblob*.blob.core.windows.net"; the glob covers one DNS label and may
+#     use only * and ? around a literal. Nothing is allowed up front: when the
+#     registry returns an HTTPS redirect to a matching host, that exact host is
+#     allowed for the rest of the job. This also applies to shared hosts in the
+#     sections above.
 #
 # Every derived host is a constant. Targets whose name embeds a value taken from
 # the credential (e.g. the private ECR layer bucket, which interpolates the
@@ -207,10 +206,10 @@ registry_redirect_derivations:
   # Azure Artifacts feeds redirect package downloads to Azure Blob storage
   # accounts whose names rotate per download (e.g. mwxvsblobcin1d0s65).
   - credential_host: pkgs.dev.azure.com
-    redirect_targets:
+    redirect_target_patterns:
       - "*vsblob*.blob.core.windows.net"
   - credential_host: .pkgs.visualstudio.com
-    redirect_targets:
+    redirect_target_patterns:
       - "*vsblob*.blob.core.windows.net"
 
 # ecosystem_default_domains lists the public registry and CDN hosts each
