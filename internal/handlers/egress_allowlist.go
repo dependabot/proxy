@@ -3,12 +3,16 @@ package handlers
 import (
 	"net"
 	"net/http"
+	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/elazarl/goproxy"
+	"golang.org/x/net/idna"
 
 	"github.com/dependabot/proxy/internal/config"
 	"github.com/dependabot/proxy/internal/helpers"
@@ -57,6 +61,9 @@ type EgressAllowlistHandler struct {
 	// the static allowlist, i.e. the customer's own private registries. Only
 	// redirects issued by these hosts teach the allowlist a new target.
 	redirectSources []string
+	// redirectTargetSources retain the credential authority and optional path
+	// scope needed to authorize redirect_target_patterns.
+	redirectTargetSources []redirectTargetSource
 	// redirectTargets are the exact hosts learned from redirects issued by a
 	// redirectSource, such as the per-instance S3 bucket a self-hosted
 	// Artifactory sends presigned downloads to. Guarded by redirectMu because
@@ -89,10 +96,26 @@ func NewEgressAllowlistHandler(cfg *config.Config, env config.ProxyEnvSettings, 
 	// Public registries and GitHub hosts are excluded as redirect sources: they
 	// serve user-published content, so they are not trusted to vouch for an
 	// arbitrary destination.
-	for _, host := range credentialHosts(cfg.Credentials) {
-		host = strings.TrimSuffix(host, ".")
-		if host != "" && !h.isStaticallyAllowed(host) {
+	credentialHosts := credentialHosts(cfg.Credentials)
+	for _, host := range credentialHosts {
+		host, ok := normalizeHostname(host)
+		if ok && host != "" && !h.isStaticallyAllowed(host) {
 			h.redirectSources = append(h.redirectSources, host)
+		}
+	}
+	h.redirectTargetSources = registryRedirectTargetSources(cfg.Credentials)
+	for _, host := range credentialHosts {
+		host, ok := normalizeHostname(host)
+		if !ok {
+			continue
+		}
+		for _, derivation := range registryRedirectDerivations {
+			if derivation.RedirectSourcePathSegments == 0 || len(derivation.RedirectTargetPatterns) == 0 || !derivation.matches(host) {
+				continue
+			}
+			if !slices.ContainsFunc(h.redirectTargetSources, func(source redirectTargetSource) bool { return source.host == host }) {
+				logging.RequestLogf(nil, "* egress redirect learning for %s requires a credential URL with at least %d tenant path segment(s)", host, derivation.RedirectSourcePathSegments)
+			}
 		}
 	}
 	return h
@@ -154,6 +177,10 @@ func (h *EgressAllowlistHandler) recordHost(host string, allowed, blockEnforced 
 // URL on the customer's own object-storage bucket, whose name cannot be derived
 // from the registry host. The registry is configured in the job's credentials,
 // so the destination it chooses is trusted for the remainder of the job.
+//
+// A credential host with redirect_target_patterns in
+// registry_redirect_derivations is also a source, even when statically allowed (e.g. a shared host such as
+// pkgs.dev.azure.com), but it teaches only targets matching those patterns.
 func (h *EgressAllowlistHandler) HandleResponse(rsp *http.Response, proxyCtx *goproxy.ProxyCtx) *http.Response {
 	if !h.observe && !h.enforce {
 		return rsp
@@ -166,8 +193,19 @@ func (h *EgressAllowlistHandler) HandleResponse(rsp *http.Response, proxyCtx *go
 	if !strings.EqualFold(proxyCtx.Req.URL.Scheme, "https") {
 		return rsp
 	}
-	source := strings.TrimSuffix(helpers.GetHost(proxyCtx.Req), ".")
-	if !h.isRedirectSource(source) {
+	source, ok := normalizeHostname(helpers.GetHost(proxyCtx.Req))
+	if !ok {
+		return rsp
+	}
+	privateRegistry := h.isRedirectSource(source) && !h.isStaticallyAllowed(source)
+	targetPatterns := h.redirectTargetPatternsForSource(proxyCtx.Req.URL, source)
+	hasPatternRule := slices.ContainsFunc(registryRedirectDerivations, func(d registryRedirectDerivation) bool {
+		return len(d.RedirectTargetPatterns) > 0 && d.matches(source)
+	})
+	if hasPatternRule && len(targetPatterns) == 0 {
+		return rsp
+	}
+	if !privateRegistry && len(targetPatterns) == 0 {
 		return rsp
 	}
 	location := rsp.Header.Get("Location")
@@ -178,10 +216,20 @@ func (h *EgressAllowlistHandler) HandleResponse(rsp *http.Response, proxyCtx *go
 	if err != nil || !strings.EqualFold(target.Scheme, "https") {
 		return rsp
 	}
-	host := strings.TrimSuffix(strings.ToLower(target.Hostname()), ".")
+	host, ok := normalizeHostname(target.Hostname())
+	if !ok {
+		return rsp
+	}
 	// IP literals are never learned: a redirect must not open a path to
 	// internal or link-local addresses.
 	if host == "" || net.ParseIP(host) != nil || h.isAllowed(host) {
+		return rsp
+	}
+	// A source with redirect_target_patterns may only teach hosts matching
+	// them, even when it is also a private registry.
+	if len(targetPatterns) > 0 && !slices.ContainsFunc(targetPatterns, func(pattern string) bool {
+		return matchesRedirectTargetPattern(host, pattern)
+	}) {
 		return rsp
 	}
 
@@ -210,6 +258,61 @@ func (h *EgressAllowlistHandler) isRedirectSource(host string) bool {
 	return false
 }
 
+func (h *EgressAllowlistHandler) redirectTargetPatternsForSource(requestURL *url.URL, host string) []string {
+	var patterns []string
+	requestPort := effectiveURLPort(requestURL)
+	if requestPort == "" {
+		return nil
+	}
+	for _, source := range h.redirectTargetSources {
+		if !helpers.AreHostnamesEqual(host, source.host) {
+			continue
+		}
+		if requestPort != source.port || !pathScopeMatches(requestURL, source.pathSegments) {
+			continue
+		}
+		patterns = append(patterns, source.patterns...)
+	}
+	return patterns
+}
+
+func pathScopeMatches(requestURL *url.URL, expected []string) bool {
+	if len(expected) == 0 {
+		return true
+	}
+	for _, segment := range strings.Split(strings.ReplaceAll(requestURL.Path, `\`, "/"), "/") {
+		if segment == "." || segment == ".." {
+			return false
+		}
+	}
+	actual, ok := credentialPathScope(requestURL, len(expected))
+	if !ok {
+		return false
+	}
+	for i := range expected {
+		if !strings.EqualFold(actual[i], expected[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// normalizeHostname lower-cases host, drops an absolute-DNS trailing dot, and
+// converts Unicode forms to ASCII as the transport does, so that a separator
+// such as U+3002 cannot hide a label boundary from the allowlist.
+func normalizeHostname(host string) (string, bool) {
+	for i := 0; i < len(host); i++ {
+		if host[i] >= utf8.RuneSelf {
+			asciiHost, err := idna.New(idna.MapForLookup()).ToASCII(host)
+			if err != nil {
+				return "", false
+			}
+			return strings.TrimSuffix(strings.ToLower(asciiHost), "."), true
+		}
+	}
+	return strings.TrimSuffix(strings.ToLower(host), "."), true
+}
+
 func (h *EgressAllowlistHandler) isStaticallyAllowed(host string) bool {
 	for _, entry := range h.allowed {
 		if hostMatchesAllowlistEntry(host, entry) {
@@ -220,10 +323,13 @@ func (h *EgressAllowlistHandler) isStaticallyAllowed(host string) bool {
 }
 
 func (h *EgressAllowlistHandler) isAllowed(host string) bool {
-	// Normalize an absolute DNS name (trailing dot) so exact matches treat
-	// "registry.npmjs.org." as equivalent to "registry.npmjs.org", consistent
-	// with HostMatchesDomain's boundary handling for the suffix form.
-	host = strings.TrimSuffix(host, ".")
+	// Use the same hostname normalization for lookups as when redirect targets
+	// are learned, so Unicode and ASCII forms of a hostname match consistently.
+	var ok bool
+	host, ok = normalizeHostname(host)
+	if !ok {
+		return false
+	}
 	if h.isStaticallyAllowed(host) {
 		return true
 	}
@@ -231,12 +337,13 @@ func (h *EgressAllowlistHandler) isAllowed(host string) bool {
 	// subdomain suffixes), so an untrusted credential value cannot widen the
 	// allowlist beyond the exact host the job was configured to reach.
 	for _, entry := range h.dynamicHosts {
-		if helpers.AreHostnamesEqual(host, entry) {
+		normalizedEntry, ok := normalizeHostname(entry)
+		if ok && host == normalizedEntry {
 			return true
 		}
 	}
 	h.redirectMu.RLock()
-	_, learned := h.redirectTargets[strings.ToLower(host)]
+	_, learned := h.redirectTargets[host]
 	h.redirectMu.RUnlock()
 	return learned
 }

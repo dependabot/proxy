@@ -3,7 +3,9 @@ package handlers
 import (
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/dependabot/proxy/internal/config"
@@ -19,14 +21,25 @@ import (
 // here — it has no capture group, and its "*" spans dots.
 var ecrHostPattern = regexp.MustCompile(`^[0-9]{12}\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com$`)
 
-// registryRedirectDerivation maps a credential host to the fixed storage hosts
-// that registry redirects downloads to. The derived hosts are constants, so a
-// crafted credential cannot widen the destination.
+// registryRedirectDerivation maps a credential host to the storage hosts that
+// registry redirects downloads to. Derived hosts are constants allowed up front,
+// so a crafted credential cannot widen the destination. RedirectTargetPatterns
+// are single-label globs for rotating hosts: nothing matching them is allowed up
+// front, only the exact host that the configured registry redirects to.
 type registryRedirectDerivation struct {
 	// CredentialHost matches exactly, or, with a leading dot, any subdomain of
 	// that domain but not the apex.
-	CredentialHost string   `yaml:"credential_host"`
-	Derived        []string `yaml:"derived"`
+	CredentialHost             string   `yaml:"credential_host"`
+	Derived                    []string `yaml:"derived"`
+	RedirectTargetPatterns     []string `yaml:"redirect_target_patterns"`
+	RedirectSourcePathSegments int      `yaml:"redirect_source_path_segments"`
+}
+
+type redirectTargetSource struct {
+	host         string
+	port         string
+	pathSegments []string
+	patterns     []string
 }
 
 // registryRedirectDerivations is loaded from the registry_redirect_derivations
@@ -62,6 +75,90 @@ func registryRedirectHosts(credHosts []string) []string {
 	return hosts
 }
 
+// registryRedirectTargetSources retains each configured credential URL's
+// authority and optional path scope for redirect-pattern matching.
+func registryRedirectTargetSources(creds config.Credentials) []redirectTargetSource {
+	var sources []redirectTargetSource
+	for _, credential := range creds {
+		for _, key := range credentialHostKeys {
+			value := strings.TrimSpace(credential.GetString(key))
+			if value == "" {
+				continue
+			}
+			u, err := helpers.ParseURLLax(value)
+			if err != nil {
+				continue
+			}
+			host, ok := normalizeHostname(u.Hostname())
+			if !ok || host == "" {
+				continue
+			}
+			for _, derivation := range registryRedirectDerivations {
+				if len(derivation.RedirectTargetPatterns) == 0 || !derivation.matches(host) {
+					continue
+				}
+				segments, ok := credentialPathScope(u, derivation.RedirectSourcePathSegments)
+				if !ok {
+					continue
+				}
+				sources = append(sources, redirectTargetSource{
+					host: host, port: effectiveURLPort(u), pathSegments: segments,
+					patterns: derivation.RedirectTargetPatterns,
+				})
+			}
+		}
+	}
+	return sources
+}
+
+func effectiveURLPort(u *url.URL) string {
+	port := helpers.NormalizedPort(u)
+	if port == "" && u.Scheme == "" {
+		port = "443"
+	}
+	portNumber, err := strconv.Atoi(port)
+	if err != nil || portNumber < 1 || portNumber > 65535 {
+		return ""
+	}
+	return strconv.Itoa(portNumber)
+}
+
+func credentialPathScope(u *url.URL, count int) ([]string, bool) {
+	if count == 0 {
+		return nil, true
+	}
+	parts := strings.Split(strings.TrimPrefix(u.EscapedPath(), "/"), "/")
+	if len(parts) < count {
+		return nil, false
+	}
+	segments := make([]string, count)
+	for i := range count {
+		segment, err := url.PathUnescape(parts[i])
+		if err != nil || segment == "" || segment == "." || segment == ".." || strings.ContainsAny(segment, "/\\") {
+			return nil, false
+		}
+		segments[i] = segment
+	}
+	return segments, true
+}
+
+// matchesRedirectTargetPattern reports whether host matches a
+// redirect_target_patterns entry "<label glob>.<literal domain>". Unlike path.Match alone, the glob
+// covers exactly one DNS label, so "*vsblob*.blob.core.windows.net" does not
+// match "a.xvsblob.blob.core.windows.net". host must already be normalized.
+func matchesRedirectTargetPattern(host, pattern string) bool {
+	labelPattern, domain, ok := strings.Cut(strings.ToLower(pattern), ".")
+	if !ok {
+		return false
+	}
+	label, ok := strings.CutSuffix(host, "."+domain)
+	if !ok || label == "" || strings.Contains(label, ".") {
+		return false
+	}
+	matched, err := path.Match(labelPattern, label)
+	return err == nil && matched
+}
+
 func (d registryRedirectDerivation) matches(host string) bool {
 	if strings.HasPrefix(d.CredentialHost, ".") {
 		return strings.HasSuffix(host, d.CredentialHost)
@@ -91,12 +188,7 @@ func hostFromValue(v string) string {
 	if v == "" {
 		return ""
 	}
-	// url.Parse only populates Hostname() when an authority is present, so add
-	// the "//" marker for scheme-less values (bare host, host:port, host/path).
-	if !strings.Contains(v, "://") {
-		v = "//" + v
-	}
-	u, err := url.Parse(v)
+	u, err := helpers.ParseURLLax(v)
 	if err != nil {
 		return ""
 	}
