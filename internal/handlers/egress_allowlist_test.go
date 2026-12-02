@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"bytes"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
 
 	"github.com/elazarl/goproxy"
 
@@ -1166,10 +1164,8 @@ func TestEgressDefaults_RejectsUnknownRegistryRedirectKeys(t *testing.T) {
     redirect_source_path_segment: 1
     redirect_target_patterns: ["*vsblob*.blob.core.windows.net"]
 `
-	decoder := yaml.NewDecoder(bytes.NewBufferString(input))
-	decoder.KnownFields(true)
 	var defaults egressDefaults
-	require.Error(t, decoder.Decode(&defaults), "misspelled scope keys must fail decoding")
+	require.Error(t, decodeEgressDefaults([]byte(input), &defaults), "misspelled scope keys must fail decoding")
 }
 
 // TestEgressDefaults_NoRedundantEntries pins the YAML source, not the computed

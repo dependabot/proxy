@@ -53,9 +53,7 @@ var (
 
 func init() {
 	var defaults egressDefaults
-	decoder := yaml.NewDecoder(bytes.NewReader(egressDefaultsYAML))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&defaults); err != nil {
+	if err := decodeEgressDefaults(egressDefaultsYAML, &defaults); err != nil {
 		panic(fmt.Sprintf("parsing egress_allowlist_defaults.yaml: %v", err))
 	}
 
@@ -70,6 +68,7 @@ func init() {
 			if _, ok := seen[host]; ok {
 				continue
 			}
+
 			seen[host] = struct{}{}
 			allEcosystemDomains = append(allEcosystemDomains, host)
 		}
@@ -85,6 +84,12 @@ func init() {
 	if err := validateRegistryRedirectDerivations(registryRedirectDerivations); err != nil {
 		panic(fmt.Sprintf("invalid registry_redirect_derivations in egress_allowlist_defaults.yaml: %v", err))
 	}
+}
+
+func decodeEgressDefaults(data []byte, defaults *egressDefaults) error {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	return decoder.Decode(defaults)
 }
 
 // validateRegistryRedirectDerivations rejects derivations that dynamic-host
