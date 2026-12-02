@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	_ "embed"
 	"fmt"
 	"path"
@@ -52,7 +53,9 @@ var (
 
 func init() {
 	var defaults egressDefaults
-	if err := yaml.Unmarshal(egressDefaultsYAML, &defaults); err != nil {
+	decoder := yaml.NewDecoder(bytes.NewReader(egressDefaultsYAML))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&defaults); err != nil {
 		panic(fmt.Sprintf("parsing egress_allowlist_defaults.yaml: %v", err))
 	}
 
@@ -104,6 +107,10 @@ func validateRegistryRedirectDerivations(derivations []registryRedirectDerivatio
 		if d.RedirectSourcePathSegments < 0 || (d.RedirectSourcePathSegments > 0 && len(d.RedirectTargetPatterns) == 0) {
 			return fmt.Errorf("credential_host %q has invalid redirect_source_path_segments", d.CredentialHost)
 		}
+		if len(d.RedirectTargetPatterns) > 0 && d.RedirectSourcePathSegments == 0 &&
+			!strings.HasPrefix(d.CredentialHost, ".") && isStaticEgressHost(d.CredentialHost) {
+			return fmt.Errorf("credential_host %q is shared and requires redirect_source_path_segments", d.CredentialHost)
+		}
 		for _, pattern := range d.RedirectTargetPatterns {
 			if err := validateRedirectTargetPattern(pattern); err != nil {
 				return fmt.Errorf("redirect target %q (credential_host %q): %w", pattern, d.CredentialHost, err)
@@ -121,6 +128,17 @@ func validateRegistryRedirectDerivations(derivations []registryRedirectDerivatio
 	return nil
 }
 
+func isStaticEgressHost(host string) bool {
+	for _, entries := range [][]string{githubInfraDomains, sharedRegistryDomains, allEcosystemDomains} {
+		for _, entry := range entries {
+			if hostMatchesAllowlistEntry(host, entry) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // validateRedirectTargetPattern requires "<label glob>.<literal domain>" where
 // the domain has at least two labels and the label glob uses only "*" and "?"
 // around at least one literal character. Character classes and escapes are
@@ -135,6 +153,22 @@ func validateRedirectTargetPattern(pattern string) error {
 	}
 	if strings.ContainsAny(labelPattern, `[]\`) {
 		return fmt.Errorf("label glob %q may use only * and ?", labelPattern)
+	}
+	minLength := 0
+	for _, c := range labelPattern {
+		switch {
+		case c == '*':
+			continue
+		case c == '?':
+			minLength++
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '-':
+			minLength++
+		default:
+			return fmt.Errorf("label glob %q contains a character that is invalid in a DNS label", labelPattern)
+		}
+	}
+	if minLength == 0 || minLength > 63 || labelPattern[0] == '-' || labelPattern[len(labelPattern)-1] == '-' {
+		return fmt.Errorf("label glob %q cannot match a valid DNS label", labelPattern)
 	}
 	for _, label := range strings.Split(domain, ".") {
 		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {

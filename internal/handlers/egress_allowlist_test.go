@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"github.com/elazarl/goproxy"
 
@@ -1122,24 +1124,29 @@ func TestValidateRegistryRedirectDerivations_RejectsUnmatchableEntries(t *testin
 	// Derived hosts join the dynamic hosts, which are matched exactly, so a glob
 	// or leading-dot entry would silently never match.
 	cases := map[string]registryRedirectDerivation{
-		"empty credential host":      {CredentialHost: "", Derived: []string{"cdn.example.com"}},
-		"bare dot credential host":   {CredentialHost: ".", Derived: []string{"cdn.example.com"}},
-		"glob credential host":       {CredentialHost: "*.example.com", Derived: []string{"cdn.example.com"}},
-		"no derived hosts":           {CredentialHost: "example.com"},
-		"multi-label target glob":    {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*.cdn.*.example.com"}},
-		"wildcard-only target glob":  {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*.example.com"}},
-		"character-class target":     {CredentialHost: "example.com", RedirectTargetPatterns: []string{"[a-z]*.example.com"}},
-		"escaped target glob":        {CredentialHost: "example.com", RedirectTargetPatterns: []string{`\\*x.example.com`}},
-		"single-label target domain": {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*x*.com"}},
-		"leading-dot target":         {CredentialHost: "example.com", RedirectTargetPatterns: []string{".example.com"}},
-		"upper-case target":          {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*X*.example.com"}},
-		"backslash in target domain": {CredentialHost: "example.com", RedirectTargetPatterns: []string{`*cdn*.storage\escape.example.com`}},
-		"empty target domain label":  {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn*.storage..example.com"}},
-		"negative source path scope": {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn*.storage.example.com"}, RedirectSourcePathSegments: -1},
-		"empty derived host":         {CredentialHost: "example.com", Derived: []string{""}},
-		"glob derived host":          {CredentialHost: "example.com", Derived: []string{"*.cdn.example.com"}},
-		"leading-dot derived host":   {CredentialHost: "example.com", Derived: []string{".cdn.example.com"}},
-		"glob in second derivation":  {CredentialHost: "example.com", Derived: []string{"cdn.example.com", "cdn[.example.com"}},
+		"empty credential host":              {CredentialHost: "", Derived: []string{"cdn.example.com"}},
+		"bare dot credential host":           {CredentialHost: ".", Derived: []string{"cdn.example.com"}},
+		"glob credential host":               {CredentialHost: "*.example.com", Derived: []string{"cdn.example.com"}},
+		"no derived hosts":                   {CredentialHost: "example.com"},
+		"multi-label target glob":            {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*.cdn.*.example.com"}},
+		"wildcard-only target glob":          {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*.example.com"}},
+		"character-class target":             {CredentialHost: "example.com", RedirectTargetPatterns: []string{"[a-z]*.example.com"}},
+		"escaped target glob":                {CredentialHost: "example.com", RedirectTargetPatterns: []string{`\\*x.example.com`}},
+		"single-label target domain":         {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*x*.com"}},
+		"leading-dot target":                 {CredentialHost: "example.com", RedirectTargetPatterns: []string{".example.com"}},
+		"upper-case target":                  {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*X*.example.com"}},
+		"backslash in target domain":         {CredentialHost: "example.com", RedirectTargetPatterns: []string{`*cdn*.storage\escape.example.com`}},
+		"empty target domain label":          {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn*.storage..example.com"}},
+		"slash in target label":              {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn/*.storage.example.com"}},
+		"leading hyphen target label":        {CredentialHost: "example.com", RedirectTargetPatterns: []string{"-cdn*.storage.example.com"}},
+		"trailing hyphen target label":       {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn-.storage.example.com"}},
+		"too long target label":              {CredentialHost: "example.com", RedirectTargetPatterns: []string{strings.Repeat("a", 64) + ".storage.example.com"}},
+		"negative source path scope":         {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn*.storage.example.com"}, RedirectSourcePathSegments: -1},
+		"missing scope for shared path host": {CredentialHost: "pkgs.dev.azure.com", RedirectTargetPatterns: []string{"*vsblob*.blob.core.windows.net"}},
+		"empty derived host":                 {CredentialHost: "example.com", Derived: []string{""}},
+		"glob derived host":                  {CredentialHost: "example.com", Derived: []string{"*.cdn.example.com"}},
+		"leading-dot derived host":           {CredentialHost: "example.com", Derived: []string{".cdn.example.com"}},
+		"glob in second derivation":          {CredentialHost: "example.com", Derived: []string{"cdn.example.com", "cdn[.example.com"}},
 	}
 	for name, derivation := range cases {
 		assert.Errorf(t, validateRegistryRedirectDerivations([]registryRedirectDerivation{derivation}),
@@ -1151,6 +1158,18 @@ func TestValidateRegistryRedirectDerivations_RejectsUnmatchableEntries(t *testin
 		{CredentialHost: ".example.org", Derived: []string{"cdn1.example.org", "cdn2.example.org"}},
 		{CredentialHost: "example.net", RedirectTargetPatterns: []string{"*cdn?.storage.example.net"}},
 	}))
+}
+
+func TestEgressDefaults_RejectsUnknownRegistryRedirectKeys(t *testing.T) {
+	const input = `registry_redirect_derivations:
+  - credential_host: pkgs.dev.azure.com
+    redirect_source_path_segment: 1
+    redirect_target_patterns: ["*vsblob*.blob.core.windows.net"]
+`
+	decoder := yaml.NewDecoder(bytes.NewBufferString(input))
+	decoder.KnownFields(true)
+	var defaults egressDefaults
+	require.Error(t, decoder.Decode(&defaults), "misspelled scope keys must fail decoding")
 }
 
 // TestEgressDefaults_NoRedundantEntries pins the YAML source, not the computed
