@@ -584,6 +584,7 @@ func TestEgressAllowlist_NewExactDomainsAllowed(t *testing.T) {
 		"https://packages.drupal.org/8/packages.json",
 		"https://packages.confluent.io/maven/pkg.jar",
 		"https://adsbynimbus-public.s3.amazonaws.com/iOS/spm/collection.json",
+		"https://dl.bitdrift.io/sdk/ios/capture-0.51.0/Capture-swift-6.4.zip",
 	} {
 		assert.Nil(t, egressResult(t, h, allowed), "new exact host allowed: "+allowed)
 	}
@@ -609,6 +610,7 @@ func TestEgressAllowlist_PublicRegistriesAllowed(t *testing.T) {
 		"https://go.googlesource.com/tools",
 		"https://android.googlesource.com/platform",
 		"https://nodejs.org/dist/index.json",
+		"https://rust-registry.proton.me/index/config.json",
 		"https://adsbynimbus-public.s3.amazonaws.com/android/sdks",
 	} {
 		assert.Nil(t, egressResult(t, h, allowed), "public registry host allowed: "+allowed)
@@ -682,8 +684,13 @@ func TestEgressAllowlist_ProdBlockedHostsNowAllowed(t *testing.T) {
 			"https://dl.fontawesome.com/releases/v6/fontawesome.zip",
 			"https://mirrors.cloud.tencent.com/gradle/gradle-8.0-bin.zip",
 			"https://satis.spatie.be/packages.json",
+			"https://mirror.mage-os.org/p2/magento/framework.json",
+			"https://shopware.github.io/conflicts/packages.json",
 			"https://download.swift.org/swift-5.9-release/toolchain.tar.gz",
 			"https://releases.bazel.build/7.0.0/release/bazel-7.0.0-linux-x86_64",
+			// rules_go's go_sdk extension reads the Go release index during
+			// `bazel mod tidy` when go_sdk.download pins only a version.
+			"https://go.dev/dl/?mode=json&include=all",
 		},
 		"verification and protocol endpoints": {
 			"https://checkpoint-api.hashicorp.com/v1/check/terraform",
@@ -719,6 +726,8 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 	// moment its entry is changed to a leading-dot suffix, so this is the probe
 	// set that actually pins exact-host semantics.
 	childProbes := []string{
+		"https://evil.dl.bitdrift.io/payload",
+		"https://evil.rust-registry.proton.me/payload",
 		"https://evil.docker.redpanda.com/payload",
 		"https://evil.appboy.github.io/payload",
 		"https://evil.juliaregistries.github.io/payload",
@@ -735,10 +744,12 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 		"https://evil.codeberg.org/owner/repo",
 		"https://evil.gitlab.com/group/project",
 		"https://evil.releases.bazel.build/payload",
+		"https://evil.go.dev/payload",
 		"https://evil.data.nuget.org/payload",
 		"https://evil.repo.osgeo.org/repository",
 		"https://evil.androidx.dev/snapshots",
 		"https://evil.pkg.pr.new/owner/repo",
+		"https://evil.firewall-api.socket.dev/purl",
 		"https://evil.julialang-s3.julialang.org/bin",
 		"https://evil.maven.artifacts.atlassian.com/maven",
 		"https://evil.mirrors.huaweicloud.com/repository/npm",
@@ -761,7 +772,25 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 		"https://evil.charts.wiz.io/payload",
 		"https://evil.wiz-sec.github.io/payload",
 		"https://evil.fluent.github.io/payload",
+		"https://evil.castai.github.io/payload",
+		"https://evil.go.temporal.io/payload",
+		"https://evil.temporalio.github.io/payload",
+		"https://evil.istio-release.storage.googleapis.com/payload",
+		"https://evil.blob.istio.io/payload",
+		"https://evil.istio-release.r2.istio.io/payload",
+		"https://evil.charts.konghq.com/payload",
+		"https://evil.aws.github.io/payload",
+		"https://evil.charts.fairwinds.com/payload",
+		"https://evil.open-policy-agent.github.io/payload",
 		"https://evil.adsbynimbus-public.s3.amazonaws.com/payload",
+		"https://evil.mirror.mage-os.org/payload",
+		"https://evil.shopware.github.io/payload",
+		"https://evil.percona.github.io/payload",
+		"https://evil.registry.coder.com/payload",
+		"https://evil.csspeechstorage.blob.core.windows.net/payload",
+		"https://evil.releases.adjoe.io/payload",
+		"https://evil.nuget.sitecore.com/payload",
+		"https://evil.artifacts.sitecore.com/payload",
 	}
 
 	// Sibling hosts: names sharing a parent with an added entry. These pin the
@@ -784,6 +813,9 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 		"https://attacker.releases.hashicorp.com/payload",
 		"https://attacker.releases.teleport.dev/payload",
 		"https://attacker.wiz.io/payload",
+		"https://attacker.temporal.io/payload",
+		"https://attacker.mage-os.org/payload",
+		"https://attacker.sitecore.com/payload",
 		// Cloudsmith is multi-tenant with the tenant in the URL path, and the
 		// allowlist authorizes the hostname only. Neither the tenant subdomain
 		// form nor the shared download hosts may be globally allowed.
@@ -921,6 +953,7 @@ func TestEgressAllowlist_AdditionalEcosystemsAllowDefaults(t *testing.T) {
 		"opentofu":       "https://registry.opentofu.org/v1/modules",
 		"elm":            "https://package.elm-lang.org/packages/elm/core/latest",
 		"deno":           "https://jsr.io/@std/assert",
+		"bun":            "https://firewall-api.socket.dev/purl/pkg%3Anpm%2Freact%4019.2.0",
 		"bazel":          "https://bcr.bazel.build/modules/rules_go",
 		"julia":          "https://pkg.julialang.org/registries",
 		"rust_toolchain": "https://static.rust-lang.org/dist/channel-rust-1.80.toml",
@@ -976,7 +1009,21 @@ func TestEgressAllowlist_AddedMissingDomainsAllowed(t *testing.T) {
 		"https://charts.wiz.io/index.yaml",
 		"https://wiz-sec.github.io/charts/wiz-kubernetes-integration-0.2.0.tgz",
 		"https://fluent.github.io/helm-charts/index.yaml",
+		"https://castai.github.io/helm-charts/index.yaml",
+		"https://go.temporal.io:443/helm-charts/index.yaml",
+		"https://temporalio.github.io/helm-charts/index.yaml",
+		"https://istio-release.storage.googleapis.com/charts/index.yaml",
+		"https://blob.istio.io/istio-release/charts/index.yaml",
+		"https://istio-release.r2.istio.io/charts/index.yaml",
+		"https://charts.konghq.com/index.yaml",
+		"https://aws.github.io/eks-charts/index.yaml",
+		"https://charts.fairwinds.com/stable/index.yaml",
+		"https://open-policy-agent.github.io/gatekeeper/charts/index.yaml",
 		"https://cocoapods.org/pods/AFNetworking",
+		"https://percona.github.io/percona-helm-charts/index.yaml",
+		"https://registry.coder.com/terraform_protocol/coder/code-server/coder/versions",
+		"https://nuget.sitecore.com/resources/v3/index.json",
+		"https://artifacts.sitecore.com/public/resources/nuget/sitecore.kernel/index.json",
 	} {
 		assert.Nil(t, egressResult(t, h, allowed), "added host should be allowed: "+allowed)
 	}
@@ -1074,6 +1121,8 @@ func TestEgressDefaults_RegistryRedirectDerivationsLoadedFromYAML(t *testing.T) 
 		registryRedirectHosts([]string{"pypi.fury.io"}))
 	assert.Equal(t, []string{"downloads.cdn.telerik.com"},
 		registryRedirectHosts([]string{"nuget.telerik.com"}))
+	assert.Equal(t, []string{"mgcdn-main2.azureedge.net"},
+		registryRedirectHosts([]string{"www.myget.org"}))
 }
 
 func TestValidateRegistryRedirectDerivations_RejectsUnmatchableEntries(t *testing.T) {
@@ -1284,6 +1333,25 @@ func TestEgressAllowlist_PublicVendorRegistriesAllowed(t *testing.T) {
 		"https://sf16-fe-tos-sg.i18n-pglstatp.com/obj/pangle-sdk-static-va/8.3.0.8/TikTokBusinessSDK.xcframework.zip",
 		// Same failure mode for the Vindral Apple SDK's VindralStreaming binaryTarget.
 		"https://applesdk.vindral.com/tag/1.2.0/VindralStreaming.zip",
+		// Same failure mode for the Microsoft Speech SDK's XCFramework binaryTargets.
+		"https://csspeechstorage.blob.core.windows.net/drop/1.53.0/MicrosoftCognitiveServicesSpeech-XCFramework-1.53.0.zip",
+		"https://csspeechstorage.blob.core.windows.net/drop/1.53.0/MicrosoftCognitiveServicesSpeech-MacOSXCFramework-1.53.0.zip",
+		// Same failure mode for AppLovin's AppLovinSDK and mediation adapter binaryTargets.
+		"https://artifacts.applovin.com/ios/com/applovin/applovin-sdk/AppLovinSDK-13.7.0.xcframework.zip",
+		"https://artifacts.applovin.com/ios/com/applovin/mediation/google-adapter/AppLovinMediationGoogleAdapter-13.12.0.0.zip",
+		// Same failure mode for Liftoff Monetize SDK's VungleAdsSDK binaryTarget.
+		"https://vungle2-cdn-prod.s3.amazonaws.com/sdks/ios/SwiftPackageManager/VungleAds-7.8.0.zip",
+		// Same failure mode for InMobi's InMobiSDK binaryTarget.
+		"https://dl.inmobi.com/inmobi-sdk/IM/InMobi-Ads-SDK-SPM-11.5.0.zip",
+		// Same failure mode for Digital Turbine Exchange SDK's IASDKCore binaryTarget.
+		"https://cdn2.inner-active.mobi/fmp-sdk/files/DTExchangeSDK-iOS-SPM-8.5.2.zip",
+		// Same failure mode for adjoe Playtime Monetize SDK's PlaytimeMonetize binaryTarget.
+		"https://releases.adjoe.io/files/playtime/ios/monetize/4.5.4/PlaytimeMonetize.zip",
+		// Same failure mode for the edna ChatCenterUI SDK binaryTarget.
+		"https://maven-pub.edna.ru/repository/maven-releases/edna/chatcenter/ui/ios/5.13.0.zip",
+		// Same failure mode for the AWS SDK for iOS (aws-sdk-ios-spm) binaryTargets.
+		"https://releases.amplify.aws/aws-sdk-ios/AWSCore-2.41.0.zip",
+		"https://releases.amplify.aws/aws-sdk-ios/AWSConnectParticipant-2.41.0.zip",
 	} {
 		assert.Nil(t, egressResult(t, h, allowed), "public vendor registry allowed: "+allowed)
 	}
@@ -1335,6 +1403,50 @@ func TestEgressAllowlist_PublicVendorRegistriesAllowed(t *testing.T) {
 		"https://evil.applesdk.vindral.com/payload",
 		"https://attacker.vindral.com/payload",
 		"https://vindral.com/payload",
+		// The Speech SDK storage account is one exact host: no children, no
+		// lookalike accounts, and never other accounts on blob.core.windows.net.
+		"https://evil.csspeechstorage.blob.core.windows.net/payload",
+		"https://csspeechstorageattacker.blob.core.windows.net/payload",
+		"https://attacker.blob.core.windows.net/payload",
+		// The AppLovin SDK host is one exact host: no children, and never the
+		// vendor's parent domain or its other subdomains.
+		"https://evil.artifacts.applovin.com/payload",
+		"https://attacker.applovin.com/payload",
+		"https://applovin.com/payload",
+		// The Liftoff Monetize (Vungle) bucket is one exact S3 host: no children,
+		// no lookalike buckets, and never the path-style apex that reaches every bucket.
+		"https://evil.vungle2-cdn-prod.s3.amazonaws.com/payload",
+		"https://vungle2-cdn-prod-attacker.s3.amazonaws.com/payload",
+		"https://s3.amazonaws.com/vungle2-cdn-prod/payload",
+		// The InMobi SDK host is one exact host: no children, and never the
+		// vendor's parent domain or its other subdomains.
+		"https://evil.dl.inmobi.com/payload",
+		"https://attacker.inmobi.com/payload",
+		"https://inmobi.com/payload",
+		// The DT Exchange SDK host is one exact host: no children, and never the
+		// vendor's parent domain or its other subdomains.
+		"https://evil.cdn2.inner-active.mobi/payload",
+		"https://attacker.inner-active.mobi/payload",
+		"https://inner-active.mobi/payload",
+		// The adjoe SDK host is one exact host: no children, and never the
+		// vendor's parent domain or its other subdomains.
+		"https://evil.releases.adjoe.io/payload",
+		"https://attacker.adjoe.io/payload",
+		"https://adjoe.io/payload",
+		// edna.ru serves a wildcard cert covering its product, docs and API
+		// hosts, so the Nexus host must not open the parent or any sibling.
+		"https://evil.maven-pub.edna.ru/payload",
+		"https://attacker.edna.ru/payload",
+		"https://edna.ru/payload",
+		// The Capture SDK host must not open bitdrift's parent or sibling hosts.
+		"https://bitdrift.io/payload",
+		"https://attacker.bitdrift.io/payload",
+		"https://dl.bitdrift.io.attacker.com/payload",
+		// The AWS SDK host must not open amplify.aws's parent or sibling hosts.
+		"https://evil.releases.amplify.aws/payload",
+		"https://attacker.amplify.aws/payload",
+		"https://amplify.aws/payload",
+		"https://releases.amplify.aws.attacker.com/payload",
 	} {
 		resp := egressResult(t, h, blocked)
 		if assert.NotNil(t, resp, "must stay blocked: "+blocked) {

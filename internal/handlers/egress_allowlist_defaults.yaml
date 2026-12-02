@@ -192,6 +192,10 @@ registry_redirect_derivations:
   - credential_host: nuget.telerik.com
     derived:
       - downloads.cdn.telerik.com
+  # MyGet feeds redirect package downloads to their CDN
+  - credential_host: .myget.org
+    derived:
+      - mgcdn-main2.azureedge.net
 
 # ecosystem_default_domains lists the public registry and CDN hosts each
 # Dependabot ecosystem needs. The map is kept keyed by ecosystem for provenance
@@ -249,6 +253,10 @@ ecosystem_default_domains:
     # Backstage's published version manifests, read by the Backstage CLI during
     # upgrades. Anonymous, no redirects.
     - versions.backstage.io
+    # Socket's package-verdict API, queried by Bun's native install security
+    # scanner (@socketsecurity/bun-security-scanner) in anonymous free mode.
+    # Exact only; sibling Socket hosts stay blocked.
+    - firewall-api.socket.dev
   bun: *npm_registries
   pip: &python_registries
     - pypi.org
@@ -291,6 +299,7 @@ ecosystem_default_domains:
   uv: *python_registries
   bundler:
     - rubygems.org
+    - www.rubygems.org
     - index.rubygems.org
     - gems.rubygems.org
     - rails-assets.org
@@ -378,6 +387,8 @@ ecosystem_default_domains:
     - static.crates.io
     - index.crates.io
     - rsproxy.cn
+    # Proton AG's public sparse Cargo registry (pvpnclient, muon).
+    - rust-registry.proton.me
   composer:
     - repo.packagist.org
     - packagist.org
@@ -387,9 +398,13 @@ ecosystem_default_domains:
     - asset-packagist.org
     - cdn.asset-packagist.org
     - satis.spatie.be
-    # Composer repository published via GitHub Pages. Exact only:
+    # Mage-OS public mirror of the Magento Open Source packages.
+    - mirror.mage-os.org
+    # Composer repositories published via GitHub Pages. Exact only:
     # github.io subdomains are user-creatable.
     - wp-languages.github.io
+    # Shopware's shopware/conflicts metapackage, required by shopware/core.
+    - shopware.github.io
   go_modules:
     - proxy.golang.org
     - sum.golang.org
@@ -518,6 +533,14 @@ ecosystem_default_domains:
     - "*vsblobprod*.blob.core.windows.net"
     # Public community NuGet feed, serving an anonymous v3 service index.
     - pkg.kzu.app
+    # Sitecore's public NuGet feed (anonymous v3 service index). It is hosted on
+    # Cloudsmith under Sitecore's own custom domains: the index is served from
+    # nuget.sitecore.com and its PackageBaseAddress (version lists and .nupkg
+    # downloads) from artifacts.sitecore.com. Both domains are bound to the one
+    # Sitecore namespace, so unlike the shared dl.cloudsmith.io no other tenant's
+    # content is reachable through them. Exact hosts only.
+    - nuget.sitecore.com
+    - artifacts.sitecore.com
     - "*.vsblob.vsassets.io"
     # Certificate revocation endpoints. NuGet validates author/repository
     # signatures on restore, so blocking these stalls or fails verification of
@@ -557,6 +580,9 @@ ecosystem_default_domains:
     - checkpoint-api.hashicorp.com
     # Module archive downloads from the public registry.
     - archivist.terraform.io
+    # Coder's public module registry (registry.coder.com), serving Coder
+    # workspace modules. Module archives are served from the same host.
+    - registry.coder.com
   opentofu:
     - registry.opentofu.org
     - releases.hashicorp.com
@@ -572,6 +598,17 @@ ecosystem_default_domains:
   bazel:
     - bcr.bazel.build
     - releases.bazel.build
+    # rules_go's go_sdk extension reads the Go release index from
+    # go.dev/dl/?mode=json during `bazel mod tidy` when go_sdk.download pins
+    # only a version. Exact host; it serves the JSON directly, no redirect.
+    #
+    # RISK: go.dev also serves the Go playground's /_/share endpoint, which
+    # stores arbitrary POSTed content publicly. The allowlist is host-only
+    # and applied as a union, so this opens that endpoint to every job — an
+    # accepted residual exfiltration risk taken to keep Bazel Go toolchain
+    # resolution working. Repos can avoid the fetch entirely by pinning
+    # go_sdk.download(sdks = {...}).
+    - go.dev
   julia:
     - pkg.julialang.org
     - us-east.pkg.julialang.org
@@ -659,6 +696,27 @@ ecosystem_default_domains:
     - wiz-sec.github.io
     # Fluent's chart repo (GitHub Pages); tarballs are on github.com.
     - fluent.github.io
+    # CAST AI's chart repo (GitHub Pages); tarballs are on github.com.
+    - castai.github.io
+    # Temporal's chart repo and its GitHub Pages hostname; tarballs are on github.com.
+    - go.temporal.io
+    - temporalio.github.io
+    # Istio's chart repo: one exact, Istio-owned virtual-hosted GCS bucket that
+    # serves index.yaml and tarballs. Other buckets stay blocked.
+    - istio-release.storage.googleapis.com
+    # Istio's documented Helm repo redirects to this fixed R2 chart host.
+    - blob.istio.io
+    - istio-release.r2.istio.io
+    # Kong's chart repo; tarballs are on github.com.
+    - charts.konghq.com
+    # AWS's chart repos (eks-charts, secrets-store-csi-driver-provider-aws, ...).
+    - aws.github.io
+    # Fairwinds' chart repo; index and tarballs are on the same host.
+    - charts.fairwinds.com
+    # Open Policy Agent's chart repo (Gatekeeper); index and tarballs on the same host.
+    - open-policy-agent.github.io
+    # Percona's chart repo (GitHub Pages); tarballs are on github.com.
+    - percona.github.io
   # GitHub-hosted or per-job configured; covered by github_infra_domains / git.
   # Note: additional per-job dependencies (e.g. pre_commit hooks that install
   # from other ecosystems) are covered because the handler applies the union of
@@ -687,5 +745,51 @@ ecosystem_default_domains:
     # (RealSprint/vindral-apple-sdk-spm). Anonymous, no redirect.
     # Exact: *.vindral.com also fronts the vendor's CDN and stage/test hosts.
     - applesdk.vindral.com
+    # Microsoft's Speech SDK storage account, serving the
+    # MicrosoftCognitiveServicesSpeech XCFramework zip binaryTargets declared in
+    # the vendor's own public Package.swift (microsoft/speech-sdk-spm).
+    # Anonymous, no redirect.
+    - csspeechstorage.blob.core.windows.net
+    # AppLovin's SDK host, serving the AppLovinSDK xcframework.zip binaryTarget
+    # (AppLovin/AppLovin-MAX-Swift-Package) and the mediation adapter zip
+    # binaryTargets (e.g. AppLovin/AppLovin-MAX-Swift-Package-Google), each
+    # declared in the vendor's own public Package.swift. Anonymous, no redirect.
+    # Exact: *.applovin.com fronts the vendor's unrelated product subdomains.
+    - artifacts.applovin.com
+    # Liftoff Monetize (VungleAds) SDK's bucket, serving the VungleAdsSDK zip
+    # binaryTarget declared in the vendor's own public Package.swift
+    # (Vungle/VungleAdsSDK-SwiftPackageManager). Anonymous, no redirect.
+    # Exact virtual-hosted bucket; never the path-style s3.amazonaws.com apex.
+    - vungle2-cdn-prod.s3.amazonaws.com
+    # InMobi Ads SDK host, serving the InMobiSDK zip binaryTarget declared in
+    # the vendor's own public Package.swift (InMobi/InMobiSDK-Swift-Package).
+    # Anonymous, no redirect.
+    # Exact: *.inmobi.com fronts the vendor's unrelated product subdomains.
+    - dl.inmobi.com
+    # Digital Turbine Exchange (DT Exchange) SDK host, serving the IASDKCore zip
+    # binaryTarget declared in the vendor's own public Package.swift
+    # (inner-active/DTExchangeSDK-iOS-SPM). Anonymous, no redirect.
+    # Exact: *.inner-active.mobi fronts the vendor's unrelated product subdomains.
+    - cdn2.inner-active.mobi
+    # adjoe's Playtime Monetize SDK host, serving the PlaytimeMonetize zip
+    # binaryTarget declared in the vendor's own public Package.swift
+    # (adjoeio/adjoe-monetize-spm). Anonymous, no redirect.
+    # Exact: adjoe.io itself fronts the vendor's unrelated marketing site.
+    - releases.adjoe.io
+    # edna's (edna.ru) public Sonatype Nexus, serving the ChatCenterUI
+    # xcframework.zip binaryTarget declared in the vendor's own public
+    # Package.swift (edna-ru/chatcenterui-ios). Anonymous, no redirect.
+    # Exact: *.edna.ru is a wildcard cert that also fronts the vendor's
+    # product, docs and API hosts.
+    - maven-pub.edna.ru
+    # bitdrift's public iOS SDK host, serving the Capture XCFramework zip
+    # binaryTarget declared in bitdriftlabs/capture-ios Package.swift.
+    # Anonymous, no redirect. Exact: other bitdrift.io product hosts are unrelated.
+    - dl.bitdrift.io
+    # AWS Amplify's SDK host (CloudFront), serving the AWS*.zip xcframework
+    # binaryTargets declared in the vendor's own public Package.swift
+    # (aws-amplify/aws-sdk-ios-spm). Anonymous, no redirect.
+    # Exact: amplify.aws also fronts AWS's Amplify docs and console hosts.
+    - releases.amplify.aws
   vcpkg: []
   pre_commit: []
