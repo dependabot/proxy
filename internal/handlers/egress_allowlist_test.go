@@ -691,6 +691,8 @@ func TestEgressAllowlist_ProdBlockedHostsNowAllowed(t *testing.T) {
 			// rules_go's go_sdk extension reads the Go release index during
 			// `bazel mod tidy` when go_sdk.download pins only a version.
 			"https://go.dev/dl/?mode=json&include=all",
+			// ROS Central Registry, listed with --registry in .bazelrc.
+			"https://bazel.ros.org/modules/ros/lyrical.2026-10-05.rcr.0/MODULE.bazel",
 		},
 		"verification and protocol endpoints": {
 			"https://checkpoint-api.hashicorp.com/v1/check/terraform",
@@ -745,6 +747,7 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 		"https://evil.gitlab.com/group/project",
 		"https://evil.releases.bazel.build/payload",
 		"https://evil.go.dev/payload",
+		"https://evil.bazel.ros.org/payload",
 		"https://evil.data.nuget.org/payload",
 		"https://evil.repo.osgeo.org/repository",
 		"https://evil.androidx.dev/snapshots",
