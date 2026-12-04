@@ -255,6 +255,9 @@ func TestEgressAllowlist_PublicVendorOCIRegistriesAllowed(t *testing.T) {
 	for _, allowed := range []string{
 		"https://docker.getcollate.io/v2/openmetadata/server/tags/list",
 		"https://docker.redpanda.com/v2/redpandadata/redpanda/tags/list",
+		"https://docker.osgeo.org/v2/geoserver/tags/list",
+		"https://docker.osgeo.org/v2/geoserver/manifests/3.0.2",
+		"https://docker.osgeo.org/v2/token?service=https://docker.osgeo.org/v2/token",
 		"https://auth.docker.io/token?service=registry.docker.io", // getcollate's token service
 		"https://docker.elastic.co/v2/elasticsearch/elasticsearch/tags/list",
 		"https://docker-auth.elastic.co/auth?service=token-service",
@@ -729,6 +732,7 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 		"https://evil.dl.bitdrift.io/payload",
 		"https://evil.rust-registry.proton.me/payload",
 		"https://evil.docker.redpanda.com/payload",
+		"https://evil.docker.osgeo.org/payload",
 		"https://evil.appboy.github.io/payload",
 		"https://evil.juliaregistries.github.io/payload",
 		"https://evil.spsprodcus3.vssps.visualstudio.com/_signin",
