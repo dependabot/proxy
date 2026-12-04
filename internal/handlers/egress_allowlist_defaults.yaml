@@ -609,6 +609,12 @@ ecosystem_default_domains:
     # resolution working. Repos can avoid the fetch entirely by pinning
     # go_sdk.download(sdks = {...}).
     - go.dev
+    # ROS Central Registry, a public Bazel registry of ROS packages run by
+    # the Open Source Robotics Foundation (GitHub Pages of
+    # openrobotics/rcr-frontend, content from openrobotics/ros-central-registry).
+    # Repos that list it in .bazelrc with --registry need it for every
+    # `bazel mod tidy`. Exact host; its source archives are on github.com.
+    - bazel.ros.org
   julia:
     - pkg.julialang.org
     - us-east.pkg.julialang.org
