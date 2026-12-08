@@ -577,6 +577,80 @@ func TestOIDCRegistry_TryAuth_GCP_DockerUsesBasicAuth(t *testing.T) {
 	assert.Empty(t, req.Header.Get("X-Api-Key"), "GCP should not set X-Api-Key")
 }
 
+func mockAWSOIDC(t *testing.T, region, token string) {
+	t.Helper()
+	httpmock.RegisterResponder("GET", "https://token.actions.example.com",
+		httpmock.NewStringResponder(200, `{"count": 1, "value": "sometoken"}`))
+	httpmock.RegisterResponder("POST", "https://sts.amazonaws.com",
+		httpmock.NewStringResponder(200, `<?xml version="1.0" encoding="UTF-8"?>
+			<AssumeRoleWithWebIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
+			  <AssumeRoleWithWebIdentityResult>
+			    <Credentials>
+			      <AccessKeyId>ASIA_TEST_ACCESS_KEY</AccessKeyId>
+			      <SecretAccessKey>TEST_SECRET_ACCESS_KEY</SecretAccessKey>
+			      <SessionToken>TEST_SESSION_TOKEN</SessionToken>
+			      <Expiration>2024-12-31T23:59:59Z</Expiration>
+			    </Credentials>
+			  </AssumeRoleWithWebIdentityResult>
+			</AssumeRoleWithWebIdentityResponse>`))
+	httpmock.RegisterResponder("POST", "https://codeartifact."+region+".amazonaws.com/v1/authorization-token",
+		httpmock.NewStringResponder(200, `{"authorizationToken": "`+token+`", "expiration": 1E5}`))
+}
+
+func awsCred(region, url string) config.Credential {
+	return config.Credential{
+		"type":         "test_registry",
+		"aws-region":   region,
+		"account-id":   "123456789012",
+		"role-name":    "my-role",
+		"domain":       "my-domain",
+		"domain-owner": "123456789012",
+		"url":          url,
+	}
+}
+
+func TestOIDCRegistry_TryAuth_AWS_UsesBearer(t *testing.T) {
+	setupOIDCEnv(t)
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+	mockAWSOIDC(t, "us-east-1", "__aws_token__")
+
+	r := NewOIDCRegistry(testHTTPClient)
+
+	cred := awsCred("us-east-1", "https://my-domain-123456789012.d.codeartifact.us-east-1.amazonaws.com/pypi/my-repo/simple")
+	r.Register(cred, []string{"url"}, "test registry")
+
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "https://my-domain-123456789012.d.codeartifact.us-east-1.amazonaws.com/pypi/my-repo/simple/some-package/", nil)
+	ok := r.TryAuth(req, nil)
+
+	assert.True(t, ok, "AWS OIDC should authenticate")
+	assert.Equal(t, "Bearer __aws_token__", req.Header.Get("Authorization"), "AWS non-cargo should use Bearer")
+}
+
+func TestOIDCRegistry_TryAuth_AWS_CargoUsesRawToken(t *testing.T) {
+	setupOIDCEnv(t)
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+	mockAWSOIDC(t, "us-east-1", "__aws_token__")
+
+	r := NewOIDCRegistry(testHTTPClient)
+
+	cred := awsCred("us-east-1", "https://my-domain-123456789012.d.codeartifact.us-east-1.amazonaws.com/cargo/my-repo/")
+	r.Register(cred, []string{"url"}, "cargo registry")
+
+	for _, url := range []string{
+		"https://my-domain-123456789012.d.codeartifact.us-east-1.amazonaws.com/cargo/my-repo/config.json",
+		"https://my-domain-123456789012.d.codeartifact.us-east-1.amazonaws.com/cargo/my-repo/crates/some-crate/1.0.0",
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), "GET", url, nil)
+		ok := r.TryAuth(req, nil)
+
+		assert.True(t, ok, "AWS OIDC should authenticate cargo: "+url)
+		// CodeArtifact's cargo endpoint rejects "Bearer <token>"
+		assert.Equal(t, "__aws_token__", req.Header.Get("Authorization"), "AWS cargo should use the bare token: "+url)
+	}
+}
+
 func TestOIDCRegistry_Register_IndexURLField(t *testing.T) {
 	setupOIDCEnv(t)
 	r := NewOIDCRegistry(testHTTPClient)
