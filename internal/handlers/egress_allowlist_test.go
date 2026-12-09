@@ -749,6 +749,7 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 		"https://evil.repo.osgeo.org/repository",
 		"https://evil.androidx.dev/snapshots",
 		"https://evil.pkg.pr.new/owner/repo",
+		"https://evil.firewall-api.socket.dev/purl",
 		"https://evil.julialang-s3.julialang.org/bin",
 		"https://evil.maven.artifacts.atlassian.com/maven",
 		"https://evil.mirrors.huaweicloud.com/repository/npm",
@@ -788,6 +789,8 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 		"https://evil.registry.coder.com/payload",
 		"https://evil.csspeechstorage.blob.core.windows.net/payload",
 		"https://evil.releases.adjoe.io/payload",
+		"https://evil.nuget.sitecore.com/payload",
+		"https://evil.artifacts.sitecore.com/payload",
 	}
 
 	// Sibling hosts: names sharing a parent with an added entry. These pin the
@@ -812,6 +815,7 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 		"https://attacker.wiz.io/payload",
 		"https://attacker.temporal.io/payload",
 		"https://attacker.mage-os.org/payload",
+		"https://attacker.sitecore.com/payload",
 		// Cloudsmith is multi-tenant with the tenant in the URL path, and the
 		// allowlist authorizes the hostname only. Neither the tenant subdomain
 		// form nor the shared download hosts may be globally allowed.
@@ -949,6 +953,7 @@ func TestEgressAllowlist_AdditionalEcosystemsAllowDefaults(t *testing.T) {
 		"opentofu":       "https://registry.opentofu.org/v1/modules",
 		"elm":            "https://package.elm-lang.org/packages/elm/core/latest",
 		"deno":           "https://jsr.io/@std/assert",
+		"bun":            "https://firewall-api.socket.dev/purl/pkg%3Anpm%2Freact%4019.2.0",
 		"bazel":          "https://bcr.bazel.build/modules/rules_go",
 		"julia":          "https://pkg.julialang.org/registries",
 		"rust_toolchain": "https://static.rust-lang.org/dist/channel-rust-1.80.toml",
@@ -1017,6 +1022,8 @@ func TestEgressAllowlist_AddedMissingDomainsAllowed(t *testing.T) {
 		"https://cocoapods.org/pods/AFNetworking",
 		"https://percona.github.io/percona-helm-charts/index.yaml",
 		"https://registry.coder.com/terraform_protocol/coder/code-server/coder/versions",
+		"https://nuget.sitecore.com/resources/v3/index.json",
+		"https://artifacts.sitecore.com/public/resources/nuget/sitecore.kernel/index.json",
 	} {
 		assert.Nil(t, egressResult(t, h, allowed), "added host should be allowed: "+allowed)
 	}
@@ -1368,6 +1375,9 @@ func TestEgressAllowlist_PublicVendorRegistriesAllowed(t *testing.T) {
 		"https://releases.adjoe.io/files/playtime/ios/monetize/4.5.4/PlaytimeMonetize.zip",
 		// Same failure mode for the edna ChatCenterUI SDK binaryTarget.
 		"https://maven-pub.edna.ru/repository/maven-releases/edna/chatcenter/ui/ios/5.13.0.zip",
+		// Same failure mode for the AWS SDK for iOS (aws-sdk-ios-spm) binaryTargets.
+		"https://releases.amplify.aws/aws-sdk-ios/AWSCore-2.41.0.zip",
+		"https://releases.amplify.aws/aws-sdk-ios/AWSConnectParticipant-2.41.0.zip",
 	} {
 		assert.Nil(t, egressResult(t, h, allowed), "public vendor registry allowed: "+allowed)
 	}
@@ -1458,6 +1468,11 @@ func TestEgressAllowlist_PublicVendorRegistriesAllowed(t *testing.T) {
 		"https://bitdrift.io/payload",
 		"https://attacker.bitdrift.io/payload",
 		"https://dl.bitdrift.io.attacker.com/payload",
+		// The AWS SDK host must not open amplify.aws's parent or sibling hosts.
+		"https://evil.releases.amplify.aws/payload",
+		"https://attacker.amplify.aws/payload",
+		"https://amplify.aws/payload",
+		"https://releases.amplify.aws.attacker.com/payload",
 	} {
 		resp := egressResult(t, h, blocked)
 		if assert.NotNil(t, resp, "must stay blocked: "+blocked) {

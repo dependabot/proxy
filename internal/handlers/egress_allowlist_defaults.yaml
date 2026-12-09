@@ -273,6 +273,10 @@ ecosystem_default_domains:
     # Backstage's published version manifests, read by the Backstage CLI during
     # upgrades. Anonymous, no redirects.
     - versions.backstage.io
+    # Socket's package-verdict API, queried by Bun's native install security
+    # scanner (@socketsecurity/bun-security-scanner) in anonymous free mode.
+    # Exact only; sibling Socket hosts stay blocked.
+    - firewall-api.socket.dev
   bun: *npm_registries
   pip: &python_registries
     - pypi.org
@@ -537,6 +541,14 @@ ecosystem_default_domains:
     - "*vsblobprod*.blob.core.windows.net"
     # Public community NuGet feed, serving an anonymous v3 service index.
     - pkg.kzu.app
+    # Sitecore's public NuGet feed (anonymous v3 service index). It is hosted on
+    # Cloudsmith under Sitecore's own custom domains: the index is served from
+    # nuget.sitecore.com and its PackageBaseAddress (version lists and .nupkg
+    # downloads) from artifacts.sitecore.com. Both domains are bound to the one
+    # Sitecore namespace, so unlike the shared dl.cloudsmith.io no other tenant's
+    # content is reachable through them. Exact hosts only.
+    - nuget.sitecore.com
+    - artifacts.sitecore.com
     - "*.vsblob.vsassets.io"
     # Certificate revocation endpoints. NuGet validates author/repository
     # signatures on restore, so blocking these stalls or fails verification of
@@ -775,5 +787,10 @@ ecosystem_default_domains:
     # binaryTarget declared in bitdriftlabs/capture-ios Package.swift.
     # Anonymous, no redirect. Exact: other bitdrift.io product hosts are unrelated.
     - dl.bitdrift.io
+    # AWS Amplify's SDK host (CloudFront), serving the AWS*.zip xcframework
+    # binaryTargets declared in the vendor's own public Package.swift
+    # (aws-amplify/aws-sdk-ios-spm). Anonymous, no redirect.
+    # Exact: amplify.aws also fronts AWS's Amplify docs and console hosts.
+    - releases.amplify.aws
   vcpkg: []
   pre_commit: []
