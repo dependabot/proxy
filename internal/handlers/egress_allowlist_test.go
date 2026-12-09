@@ -603,6 +603,8 @@ func TestEgressAllowlist_PublicRegistriesAllowed(t *testing.T) {
 		"https://clojars.org/repo",
 		"https://download.pytorch.org/whl/torch.whl",
 		"https://pypi.nvidia.com/simple",
+		"https://www.paddlepaddle.org.cn/packages/stable/cu126/paddlepaddle-gpu/",
+		"https://paddle-whl.cdn.bcebos.com/stable/cpu/paddlepaddle/paddlepaddle-3.3.1-cp312-cp312-linux_aarch64.whl",
 		"https://mirrors.aliyun.com/pypi/simple",
 		"https://www.nuget.org/api/v2/package",
 		"https://hub.docker.com/v2/repositories/library/nginx",
@@ -741,6 +743,8 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 		"https://evil.redirector.kotlinlang.org/maven",
 		"https://evil.buf.build/payload",
 		"https://evil.flashinfer.ai/whl/x.whl",
+		"https://evil.www.paddlepaddle.org.cn/packages/stable/cpu/",
+		"https://evil.paddle-whl.cdn.bcebos.com/stable/cpu/x.whl",
 		"https://evil.bitbucket.org/team/repo",
 		"https://evil.codeberg.org/owner/repo",
 		"https://evil.gitlab.com/group/project",
@@ -806,6 +810,10 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 		"https://attacker.osgeo.org/repository",
 		"https://attacker.artifacts.atlassian.com/maven",
 		"https://attacker.huaweicloud.com/repository/npm",
+		// Any Baidu Cloud tenant can create a *.cdn.bcebos.com bucket; only
+		// PaddlePaddle's paddle-whl bucket is allowed.
+		"https://attacker.cdn.bcebos.com/x.whl",
+		"https://cdn.bcebos.com/paddle-whl/x.whl",
 		"https://attacker.julialang.org/bin",
 		"https://attacker.external-secrets.io/payload",
 		"https://attacker.traefik.io/payload",

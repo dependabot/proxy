@@ -288,6 +288,12 @@ ecosystem_default_domains:
     - pypi.tuna.tsinghua.edu.cn
     - download-r2.pytorch.org
     - flashinfer.ai
+    # PaddlePaddle's official package index (paddlepaddle, paddlepaddle-gpu
+    # per CUDA version), the -i URL its install docs give, and the Baidu Cloud
+    # CDN bucket every wheel link on that index points to. Exact only: other
+    # *.cdn.bcebos.com hosts are buckets any Baidu Cloud tenant can create.
+    - www.paddlepaddle.org.cn
+    - paddle-whl.cdn.bcebos.com
     # Changelog/release-note hosts, not registries. Dependabot follows the
     # project_urls it reads from PyPI metadata to render release notes in pull
     # requests; blocking these degrades PR bodies but never breaks resolution.
