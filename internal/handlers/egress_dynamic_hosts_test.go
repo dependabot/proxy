@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -8,6 +9,24 @@ import (
 
 	"github.com/dependabot/proxy/internal/config"
 )
+
+func TestCredentialPathScopeRejectsDotTraversalAnywhere(t *testing.T) {
+	tests := []string{
+		"/OtherOrg/../MyOrg/project/_packaging/feed/pypi/simple/",
+		"/OtherOrg/%2e%2e/MyOrg/project/_packaging/feed/pypi/simple/",
+		"/OtherOrg%2f..%2fMyOrg/project/_packaging/feed/pypi/simple/",
+		"/OtherOrg%5c..%5cMyOrg/project/_packaging/feed/pypi/simple/",
+		"/MyOrg/project/../OtherOrg/_packaging/feed/pypi/simple/",
+	}
+	for _, path := range tests {
+		t.Run(path, func(t *testing.T) {
+			u, err := url.Parse("https://pkgs.dev.azure.com" + path)
+			require.NoError(t, err)
+			_, ok := credentialPathScope(u, 1)
+			assert.False(t, ok, "credential path traversal must not establish a redirect scope")
+		})
+	}
+}
 
 func TestHostFromValue(t *testing.T) {
 	cases := map[string]string{

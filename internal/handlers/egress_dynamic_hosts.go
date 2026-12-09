@@ -123,6 +123,17 @@ func effectiveURLPort(u *url.URL) string {
 }
 
 func credentialPathScope(u *url.URL, count int) ([]string, bool) {
+	decodedPath, err := url.PathUnescape(u.EscapedPath())
+	if err != nil {
+		return nil, false
+	}
+	for _, segment := range strings.FieldsFunc(decodedPath, func(r rune) bool {
+		return r == '/' || r == '\\'
+	}) {
+		if segment == "." || segment == ".." {
+			return nil, false
+		}
+	}
 	if count == 0 {
 		return nil, true
 	}

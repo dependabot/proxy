@@ -113,7 +113,7 @@ func validateRegistryRedirectDerivations(derivations []registryRedirectDerivatio
 			return fmt.Errorf("credential_host %q has invalid redirect_source_path_segments", d.CredentialHost)
 		}
 		if len(d.RedirectTargetPatterns) > 0 && d.RedirectSourcePathSegments == 0 &&
-			!strings.HasPrefix(d.CredentialHost, ".") && isStaticEgressHost(d.CredentialHost) {
+			credentialHostCoversStaticEgressHost(d.CredentialHost) {
 			return fmt.Errorf("credential_host %q is shared and requires redirect_source_path_segments", d.CredentialHost)
 		}
 		for _, pattern := range d.RedirectTargetPatterns {
@@ -142,6 +142,38 @@ func isStaticEgressHost(host string) bool {
 		}
 	}
 	return false
+}
+
+func credentialHostCoversStaticEgressHost(credentialHost string) bool {
+	if !strings.HasPrefix(credentialHost, ".") {
+		return isStaticEgressHost(credentialHost)
+	}
+
+	credentialDomain := strings.TrimPrefix(credentialHost, ".")
+	for _, entries := range [][]string{githubInfraDomains, sharedRegistryDomains, allEcosystemDomains} {
+		for _, entry := range entries {
+			switch {
+			case strings.HasPrefix(entry, "."):
+				staticDomain := strings.TrimPrefix(entry, ".")
+				if domainsOverlap(credentialDomain, staticDomain) {
+					return true
+				}
+			case isGlobPattern(entry):
+				wildcard := strings.LastIndexAny(entry, "*?[")
+				staticDomain := strings.Trim(entry[wildcard+1:], ".")
+				if strings.Contains(staticDomain, ".") && domainsOverlap(credentialDomain, staticDomain) {
+					return true
+				}
+			case entry == credentialDomain || strings.HasSuffix(entry, "."+credentialDomain):
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func domainsOverlap(a, b string) bool {
+	return a == b || strings.HasSuffix(a, "."+b) || strings.HasSuffix(b, "."+a)
 }
 
 // validateRedirectTargetPattern requires "<label glob>.<literal domain>" where

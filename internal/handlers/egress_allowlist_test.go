@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -1129,29 +1130,30 @@ func TestValidateRegistryRedirectDerivations_RejectsUnmatchableEntries(t *testin
 	// Derived hosts join the dynamic hosts, which are matched exactly, so a glob
 	// or leading-dot entry would silently never match.
 	cases := map[string]registryRedirectDerivation{
-		"empty credential host":              {CredentialHost: "", Derived: []string{"cdn.example.com"}},
-		"bare dot credential host":           {CredentialHost: ".", Derived: []string{"cdn.example.com"}},
-		"glob credential host":               {CredentialHost: "*.example.com", Derived: []string{"cdn.example.com"}},
-		"no derived hosts":                   {CredentialHost: "example.com"},
-		"multi-label target glob":            {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*.cdn.*.example.com"}},
-		"wildcard-only target glob":          {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*.example.com"}},
-		"character-class target":             {CredentialHost: "example.com", RedirectTargetPatterns: []string{"[a-z]*.example.com"}},
-		"escaped target glob":                {CredentialHost: "example.com", RedirectTargetPatterns: []string{`\\*x.example.com`}},
-		"single-label target domain":         {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*x*.com"}},
-		"leading-dot target":                 {CredentialHost: "example.com", RedirectTargetPatterns: []string{".example.com"}},
-		"upper-case target":                  {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*X*.example.com"}},
-		"backslash in target domain":         {CredentialHost: "example.com", RedirectTargetPatterns: []string{`*cdn*.storage\escape.example.com`}},
-		"empty target domain label":          {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn*.storage..example.com"}},
-		"slash in target label":              {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn/*.storage.example.com"}},
-		"leading hyphen target label":        {CredentialHost: "example.com", RedirectTargetPatterns: []string{"-cdn*.storage.example.com"}},
-		"trailing hyphen target label":       {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn-.storage.example.com"}},
-		"too long target label":              {CredentialHost: "example.com", RedirectTargetPatterns: []string{strings.Repeat("a", 64) + ".storage.example.com"}},
-		"negative source path scope":         {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn*.storage.example.com"}, RedirectSourcePathSegments: -1},
-		"missing scope for shared path host": {CredentialHost: "pkgs.dev.azure.com", RedirectTargetPatterns: []string{"*vsblob*.blob.core.windows.net"}},
-		"empty derived host":                 {CredentialHost: "example.com", Derived: []string{""}},
-		"glob derived host":                  {CredentialHost: "example.com", Derived: []string{"*.cdn.example.com"}},
-		"leading-dot derived host":           {CredentialHost: "example.com", Derived: []string{".cdn.example.com"}},
-		"glob in second derivation":          {CredentialHost: "example.com", Derived: []string{"cdn.example.com", "cdn[.example.com"}},
+		"empty credential host":                   {CredentialHost: "", Derived: []string{"cdn.example.com"}},
+		"bare dot credential host":                {CredentialHost: ".", Derived: []string{"cdn.example.com"}},
+		"glob credential host":                    {CredentialHost: "*.example.com", Derived: []string{"cdn.example.com"}},
+		"no derived hosts":                        {CredentialHost: "example.com"},
+		"multi-label target glob":                 {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*.cdn.*.example.com"}},
+		"wildcard-only target glob":               {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*.example.com"}},
+		"character-class target":                  {CredentialHost: "example.com", RedirectTargetPatterns: []string{"[a-z]*.example.com"}},
+		"escaped target glob":                     {CredentialHost: "example.com", RedirectTargetPatterns: []string{`\\*x.example.com`}},
+		"single-label target domain":              {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*x*.com"}},
+		"leading-dot target":                      {CredentialHost: "example.com", RedirectTargetPatterns: []string{".example.com"}},
+		"upper-case target":                       {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*X*.example.com"}},
+		"backslash in target domain":              {CredentialHost: "example.com", RedirectTargetPatterns: []string{`*cdn*.storage\escape.example.com`}},
+		"empty target domain label":               {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn*.storage..example.com"}},
+		"slash in target label":                   {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn/*.storage.example.com"}},
+		"leading hyphen target label":             {CredentialHost: "example.com", RedirectTargetPatterns: []string{"-cdn*.storage.example.com"}},
+		"trailing hyphen target label":            {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn-.storage.example.com"}},
+		"too long target label":                   {CredentialHost: "example.com", RedirectTargetPatterns: []string{strings.Repeat("a", 64) + ".storage.example.com"}},
+		"negative source path scope":              {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn*.storage.example.com"}, RedirectSourcePathSegments: -1},
+		"missing scope for shared path host":      {CredentialHost: "pkgs.dev.azure.com", RedirectTargetPatterns: []string{"*vsblob*.blob.core.windows.net"}},
+		"leading-dot suffix covering shared host": {CredentialHost: ".dev.azure.com", RedirectTargetPatterns: []string{"*vsblob*.blob.core.windows.net"}},
+		"empty derived host":                      {CredentialHost: "example.com", Derived: []string{""}},
+		"glob derived host":                       {CredentialHost: "example.com", Derived: []string{"*.cdn.example.com"}},
+		"leading-dot derived host":                {CredentialHost: "example.com", Derived: []string{".cdn.example.com"}},
+		"glob in second derivation":               {CredentialHost: "example.com", Derived: []string{"cdn.example.com", "cdn[.example.com"}},
 	}
 	for name, derivation := range cases {
 		assert.Errorf(t, validateRegistryRedirectDerivations([]registryRedirectDerivation{derivation}),
@@ -1162,6 +1164,7 @@ func TestValidateRegistryRedirectDerivations_RejectsUnmatchableEntries(t *testin
 		{CredentialHost: "example.com", Derived: []string{"cdn.example.com"}},
 		{CredentialHost: ".example.org", Derived: []string{"cdn1.example.org", "cdn2.example.org"}},
 		{CredentialHost: "example.net", RedirectTargetPatterns: []string{"*cdn?.storage.example.net"}},
+		{CredentialHost: ".dev.azure.com", RedirectSourcePathSegments: 1, RedirectTargetPatterns: []string{"*vsblob*.blob.core.windows.net"}},
 	}))
 }
 
@@ -1875,6 +1878,57 @@ func TestEgressAllowlist_AzureArtifactsRedirectTargetAllowed(t *testing.T) {
 	redirectFrom(t, customPort, "https://pkgs.dev.azure.com:8443/MyOrg/guid/_packaging/guid/pypi/download/x.whl",
 		http.StatusSeeOther, customPortTarget)
 	assert.Nil(t, egressResult(t, customPort, customPortTarget), "the configured effective port is trusted")
+}
+
+func TestEgressAllowlist_AzureArtifactsIndexDownloadBlobFlow(t *testing.T) {
+	const indexURL = "https://pkgs.dev.azure.com/MyOrg/MyProject/_packaging/feed/pypi/simple/"
+	const downloadURL = "https://pkgs.dev.azure.com/myorg/project-id/_packaging/feed-id/pypi/download/package/1.0/package.whl"
+	const blobURL = "https://abcvsblob1.blob.core.windows.net/package.whl?sig=s"
+	creds := config.Credentials{{
+		"type":      "python_index",
+		"index-url": indexURL,
+		"token":     "user:pass",
+	}}
+	egress := newEgressHandlerWithCreds(creds)
+	python := NewPythonIndexHandler(creds, testOIDCClient)
+
+	indexReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, indexURL+"package/", nil)
+	indexCtx := &goproxy.ProxyCtx{Req: indexReq}
+	indexReq, blocked := egress.HandleRequest(indexReq, indexCtx)
+	require.Nil(t, blocked, "the configured feed must pass egress enforcement")
+	indexReq, blocked = python.HandleRequest(indexReq, indexCtx)
+	require.Nil(t, blocked)
+	assertHasBasicAuth(t, indexReq, "user", "pass", "index request")
+
+	indexResponse := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/html"}},
+		Body:       io.NopCloser(strings.NewReader(`<a href="` + downloadURL + `">package</a>`)),
+	}
+	python.HandleResponse(indexResponse, indexCtx)
+	require.NoError(t, indexResponse.Body.Close())
+
+	downloadReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, downloadURL, nil)
+	downloadCtx := &goproxy.ProxyCtx{Req: downloadReq}
+	downloadReq, blocked = egress.HandleRequest(downloadReq, downloadCtx)
+	require.Nil(t, blocked, "the discovered Azure download must pass egress enforcement")
+	downloadReq, blocked = python.HandleRequest(downloadReq, downloadCtx)
+	require.Nil(t, blocked)
+	assertHasBasicAuth(t, downloadReq, "user", "pass", "discovered download request")
+
+	redirect := &http.Response{
+		StatusCode: http.StatusSeeOther,
+		Header:     http.Header{"Location": []string{blobURL}},
+	}
+	egress.HandleResponse(redirect, downloadCtx)
+
+	blobReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, blobURL, nil)
+	blobCtx := &goproxy.ProxyCtx{Req: blobReq}
+	blobReq, blocked = egress.HandleRequest(blobReq, blobCtx)
+	require.Nil(t, blocked, "the exact HTTPS redirect target must pass egress enforcement")
+	blobReq, blocked = python.HandleRequest(blobReq, blobCtx)
+	require.Nil(t, blocked)
+	assertUnauthenticated(t, blobReq, "credentials must not be sent to Blob storage")
 }
 
 func TestEgressAllowlist_LegacyAzureArtifactsRedirectTargetRestricted(t *testing.T) {
