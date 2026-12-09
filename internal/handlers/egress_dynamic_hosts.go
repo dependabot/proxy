@@ -3,7 +3,6 @@ package handlers
 import (
 	"fmt"
 	"net/url"
-	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -143,11 +142,12 @@ func credentialPathScope(u *url.URL, count int) ([]string, bool) {
 }
 
 // matchesRedirectTargetPattern reports whether host matches a
-// redirect_target_patterns entry "<label glob>.<literal domain>". Unlike path.Match alone, the glob
-// covers exactly one DNS label, so "*vsblob*.blob.core.windows.net" does not
-// match "a.xvsblob.blob.core.windows.net". host must already be normalized.
+// redirect_target_patterns entry "<label glob>.<literal domain>". The boundary
+// check keeps hostMatchesAllowlistEntry's whole-host glob to one DNS label, so
+// "*vsblob*.blob.core.windows.net" does not match "a.xvsblob.blob.core.windows.net".
+// host must already be normalized.
 func matchesRedirectTargetPattern(host, pattern string) bool {
-	labelPattern, domain, ok := strings.Cut(strings.ToLower(pattern), ".")
+	_, domain, ok := strings.Cut(strings.ToLower(pattern), ".")
 	if !ok {
 		return false
 	}
@@ -155,8 +155,7 @@ func matchesRedirectTargetPattern(host, pattern string) bool {
 	if !ok || label == "" || strings.Contains(label, ".") {
 		return false
 	}
-	matched, err := path.Match(labelPattern, label)
-	return err == nil && matched
+	return hostMatchesAllowlistEntry(host, pattern)
 }
 
 func (d registryRedirectDerivation) matches(host string) bool {

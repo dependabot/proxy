@@ -191,7 +191,7 @@ func validateRedirectTargetPattern(pattern string) error {
 	if pattern != strings.ToLower(pattern) {
 		return fmt.Errorf("must be lower-case")
 	}
-	return validateGlobPattern(labelPattern)
+	return validateGlobPattern(pattern)
 }
 
 // validateGlobDefaults panics if any glob entry is not a valid path.Match
