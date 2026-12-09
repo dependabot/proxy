@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -1129,14 +1130,30 @@ func TestValidateRegistryRedirectDerivations_RejectsUnmatchableEntries(t *testin
 	// Derived hosts join the dynamic hosts, which are matched exactly, so a glob
 	// or leading-dot entry would silently never match.
 	cases := map[string]registryRedirectDerivation{
-		"empty credential host":     {CredentialHost: "", Derived: []string{"cdn.example.com"}},
-		"bare dot credential host":  {CredentialHost: ".", Derived: []string{"cdn.example.com"}},
-		"glob credential host":      {CredentialHost: "*.example.com", Derived: []string{"cdn.example.com"}},
-		"no derived hosts":          {CredentialHost: "example.com"},
-		"empty derived host":        {CredentialHost: "example.com", Derived: []string{""}},
-		"glob derived host":         {CredentialHost: "example.com", Derived: []string{"*.cdn.example.com"}},
-		"leading-dot derived host":  {CredentialHost: "example.com", Derived: []string{".cdn.example.com"}},
-		"glob in second derivation": {CredentialHost: "example.com", Derived: []string{"cdn.example.com", "cdn[.example.com"}},
+		"empty credential host":                   {CredentialHost: "", Derived: []string{"cdn.example.com"}},
+		"bare dot credential host":                {CredentialHost: ".", Derived: []string{"cdn.example.com"}},
+		"glob credential host":                    {CredentialHost: "*.example.com", Derived: []string{"cdn.example.com"}},
+		"no derived hosts":                        {CredentialHost: "example.com"},
+		"multi-label target glob":                 {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*.cdn.*.example.com"}},
+		"wildcard-only target glob":               {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*.example.com"}},
+		"character-class target":                  {CredentialHost: "example.com", RedirectTargetPatterns: []string{"[a-z]*.example.com"}},
+		"escaped target glob":                     {CredentialHost: "example.com", RedirectTargetPatterns: []string{`\\*x.example.com`}},
+		"single-label target domain":              {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*x*.com"}},
+		"leading-dot target":                      {CredentialHost: "example.com", RedirectTargetPatterns: []string{".example.com"}},
+		"upper-case target":                       {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*X*.example.com"}},
+		"backslash in target domain":              {CredentialHost: "example.com", RedirectTargetPatterns: []string{`*cdn*.storage\escape.example.com`}},
+		"empty target domain label":               {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn*.storage..example.com"}},
+		"slash in target label":                   {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn/*.storage.example.com"}},
+		"leading hyphen target label":             {CredentialHost: "example.com", RedirectTargetPatterns: []string{"-cdn*.storage.example.com"}},
+		"trailing hyphen target label":            {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn-.storage.example.com"}},
+		"too long target label":                   {CredentialHost: "example.com", RedirectTargetPatterns: []string{strings.Repeat("a", 64) + ".storage.example.com"}},
+		"negative source path scope":              {CredentialHost: "example.com", RedirectTargetPatterns: []string{"*cdn*.storage.example.com"}, RedirectSourcePathSegments: -1},
+		"missing scope for shared path host":      {CredentialHost: "pkgs.dev.azure.com", RedirectTargetPatterns: []string{"*vsblob*.blob.core.windows.net"}},
+		"leading-dot suffix covering shared host": {CredentialHost: ".dev.azure.com", RedirectTargetPatterns: []string{"*vsblob*.blob.core.windows.net"}},
+		"empty derived host":                      {CredentialHost: "example.com", Derived: []string{""}},
+		"glob derived host":                       {CredentialHost: "example.com", Derived: []string{"*.cdn.example.com"}},
+		"leading-dot derived host":                {CredentialHost: "example.com", Derived: []string{".cdn.example.com"}},
+		"glob in second derivation":               {CredentialHost: "example.com", Derived: []string{"cdn.example.com", "cdn[.example.com"}},
 	}
 	for name, derivation := range cases {
 		assert.Errorf(t, validateRegistryRedirectDerivations([]registryRedirectDerivation{derivation}),
@@ -1146,7 +1163,19 @@ func TestValidateRegistryRedirectDerivations_RejectsUnmatchableEntries(t *testin
 	assert.NoError(t, validateRegistryRedirectDerivations([]registryRedirectDerivation{
 		{CredentialHost: "example.com", Derived: []string{"cdn.example.com"}},
 		{CredentialHost: ".example.org", Derived: []string{"cdn1.example.org", "cdn2.example.org"}},
+		{CredentialHost: "example.net", RedirectTargetPatterns: []string{"*cdn?.storage.example.net"}},
+		{CredentialHost: ".dev.azure.com", RedirectSourcePathSegments: 1, RedirectTargetPatterns: []string{"*vsblob*.blob.core.windows.net"}},
 	}))
+}
+
+func TestEgressDefaults_RejectsUnknownRegistryRedirectKeys(t *testing.T) {
+	const input = `registry_redirect_derivations:
+  - credential_host: pkgs.dev.azure.com
+    redirect_source_path_segment: 1
+    redirect_target_patterns: ["*vsblob*.blob.core.windows.net"]
+`
+	var defaults egressDefaults
+	require.Error(t, decodeEgressDefaults([]byte(input), &defaults), "misspelled scope keys must fail decoding")
 }
 
 // TestEgressDefaults_NoRedundantEntries pins the YAML source, not the computed
@@ -1755,6 +1784,29 @@ func TestEgressAllowlist_PrivateRegistryRedirectTargetAllowed(t *testing.T) {
 	}
 }
 
+func TestEgressAllowlist_UnderscorePrivateRegistryRedirectTargetAllowed(t *testing.T) {
+	const source = "artifactory_prod.corp.example"
+	const target = "downloads.example.net"
+	h := newEgressHandlerWithCreds(config.Credentials{
+		{"type": "python_index", "index-url": "https://" + source + "/simple"},
+	})
+
+	redirectFrom(t, h, "https://"+source+"/packages/file.whl", http.StatusFound, "https://"+target+"/file.whl")
+	assert.Nil(t, egressResult(t, h, "https://"+target+"/file.whl"))
+}
+
+func TestEgressAllowlist_UnicodeRedirectTargetAllowed(t *testing.T) {
+	const source = "packages.example.com"
+	const target = "downloads\u3002example.net"
+	h := newEgressHandlerWithCreds(config.Credentials{
+		{"type": "python_index", "index-url": "https://" + source + "/simple"},
+	})
+
+	redirectFrom(t, h, "https://"+source+"/packages/file.whl", http.StatusFound, "https://"+target+"/file.whl")
+	assert.Nil(t, egressResult(t, h, "https://"+target+"/file.whl"))
+	assert.Nil(t, egressResult(t, h, "https://downloads.example.net/file.whl"))
+}
+
 func TestEgressAllowlist_RedirectTargetNotLearned(t *testing.T) {
 	const target = "https://attacker.example.net/file"
 	tests := []struct {
@@ -1784,6 +1836,268 @@ func TestEgressAllowlist_RedirectTargetNotLearned(t *testing.T) {
 
 			assert.NotNil(t, egressResult(t, h, target))
 			assert.NotNil(t, egressResult(t, h, "https://169.254.169.254/latest"))
+		})
+	}
+}
+
+func TestEgressAllowlist_AzureArtifactsRedirectTargetAllowed(t *testing.T) {
+	// Azure Artifacts redirects package downloads to rotating Azure Blob hosts.
+	const blob = "abcvsblobeus1d0s01.blob.core.windows.net"
+	h := newEgressHandlerWithCreds(config.Credentials{
+		{"type": "python_index", "index-url": "https://pkgs.dev.azure.com/MyOrg/MyProject/_packaging/feed/pypi/simple/", "tenant-id": "t", "client-id": "c"},
+	})
+	require.NotNil(t, egressResult(t, h, "https://"+blob+"/x"), "blocked before the redirect")
+
+	redirectFrom(t, h, "https://pkgs.dev.azure.com/myorg/0f1e2d3c/_packaging/4b5a6978/pypi/download/x/1.0/x-1.0.whl",
+		http.StatusSeeOther, "https://"+blob+"/abc/x-1.0.whl?sv=2019&sig=s")
+
+	assert.Nil(t, egressResult(t, h, "https://"+blob+"/abc/x-1.0.whl?sv=2019&sig=s"))
+	for _, blocked := range []string{
+		"https://defvsblobeus1d0s02.blob.core.windows.net/",
+		"https://other." + blob + "/",
+	} {
+		assert.NotNil(t, egressResult(t, h, blocked), "only the exact redirect target is learned: "+blocked)
+	}
+	const rotated = "https://defvsblobeus1d0s02.blob.core.windows.net/package.whl"
+	redirectFrom(t, h, "https://pkgs.dev.azure.com/myorg/project/_packaging/feed/pypi/download/package.whl",
+		http.StatusSeeOther, rotated)
+	assert.Nil(t, egressResult(t, h, rotated), "a later redirect may teach a different account")
+
+	// Scheme-relative credential URLs are accepted by the registry parsers too.
+	schemeRelative := newEgressHandlerWithCreds(config.Credentials{
+		{"type": "python_index", "index-url": "//pkgs.dev.azure.com/MyOrg/MyProject/_packaging/feed/pypi/simple/"},
+	})
+	redirectFrom(t, schemeRelative, "https://pkgs.dev.azure.com/MyOrg/guid/_packaging/guid/pypi/download/x.whl",
+		http.StatusSeeOther, "https://"+blob+"/x.whl?sig=s")
+	assert.Nil(t, egressResult(t, schemeRelative, "https://"+blob+"/x.whl?sig=s"))
+
+	customPort := newEgressHandlerWithCreds(config.Credentials{
+		{"type": "python_index", "index-url": "https://pkgs.dev.azure.com:8443/MyOrg/MyProject/_packaging/feed/pypi/simple/"},
+	})
+	customPortTarget := "https://" + blob + "/custom-port.whl?sig=s"
+	redirectFrom(t, customPort, "https://pkgs.dev.azure.com:8443/MyOrg/guid/_packaging/guid/pypi/download/x.whl",
+		http.StatusSeeOther, customPortTarget)
+	assert.Nil(t, egressResult(t, customPort, customPortTarget), "the configured effective port is trusted")
+}
+
+func TestEgressAllowlist_AzureArtifactsIndexDownloadBlobFlow(t *testing.T) {
+	const indexURL = "https://pkgs.dev.azure.com/MyOrg/MyProject/_packaging/feed/pypi/simple/"
+	const downloadURL = "https://pkgs.dev.azure.com/myorg/project-id/_packaging/feed-id/pypi/download/package/1.0/package.whl"
+	const blobURL = "https://abcvsblob1.blob.core.windows.net/package.whl?sig=s"
+	creds := config.Credentials{{
+		"type":      "python_index",
+		"index-url": indexURL,
+		"token":     "user:pass",
+	}}
+	egress := newEgressHandlerWithCreds(creds)
+	python := NewPythonIndexHandler(creds, testOIDCClient)
+
+	indexReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, indexURL+"package/", nil)
+	indexCtx := &goproxy.ProxyCtx{Req: indexReq}
+	indexReq, blocked := egress.HandleRequest(indexReq, indexCtx)
+	require.Nil(t, blocked, "the configured feed must pass egress enforcement")
+	indexReq, blocked = python.HandleRequest(indexReq, indexCtx)
+	require.Nil(t, blocked)
+	assertHasBasicAuth(t, indexReq, "user", "pass", "index request")
+
+	indexResponse := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/html"}},
+		Body:       io.NopCloser(strings.NewReader(`<a href="` + downloadURL + `">package</a>`)),
+	}
+	python.HandleResponse(indexResponse, indexCtx)
+	require.NoError(t, indexResponse.Body.Close())
+
+	downloadReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, downloadURL, nil)
+	downloadCtx := &goproxy.ProxyCtx{Req: downloadReq}
+	downloadReq, blocked = egress.HandleRequest(downloadReq, downloadCtx)
+	require.Nil(t, blocked, "the discovered Azure download must pass egress enforcement")
+	downloadReq, blocked = python.HandleRequest(downloadReq, downloadCtx)
+	require.Nil(t, blocked)
+	assertHasBasicAuth(t, downloadReq, "user", "pass", "discovered download request")
+
+	redirect := &http.Response{
+		StatusCode: http.StatusSeeOther,
+		Header:     http.Header{"Location": []string{blobURL}},
+	}
+	egress.HandleResponse(redirect, downloadCtx)
+
+	blobReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, blobURL, nil)
+	blobCtx := &goproxy.ProxyCtx{Req: blobReq}
+	blobReq, blocked = egress.HandleRequest(blobReq, blobCtx)
+	require.Nil(t, blocked, "the exact HTTPS redirect target must pass egress enforcement")
+	blobReq, blocked = python.HandleRequest(blobReq, blobCtx)
+	require.Nil(t, blocked)
+	assertUnauthenticated(t, blobReq, "credentials must not be sent to Blob storage")
+}
+
+func TestEgressAllowlist_LegacyAzureArtifactsRedirectTargetRestricted(t *testing.T) {
+	const blob = "abcvsblobeus1d0s01.blob.core.windows.net"
+	h := newEgressHandlerWithCreds(config.Credentials{
+		{"type": "python_index", "index-url": "https://myorg.pkgs.visualstudio.com/_packaging/feed/pypi/simple/"},
+	})
+
+	redirectFrom(t, h, "https://myorg.pkgs.visualstudio.com/_packaging/feed/pypi/download/package.whl",
+		http.StatusSeeOther, "https://"+blob+"/package.whl?sig=s")
+	assert.Nil(t, egressResult(t, h, "https://"+blob+"/package.whl?sig=s"))
+
+	attacker := "https://attacker.example.net/package.whl"
+	for _, source := range []string{
+		"https://myorg.pkgs.visualstudio.com/",
+		"https://myorg.pkgs.visualstudio.com/_packaging/../other.whl",
+	} {
+		redirectFrom(t, h, source, http.StatusSeeOther, attacker)
+		assert.NotNil(t, egressResult(t, h, attacker), "legacy Azure Artifacts hosts must use the storage target restriction")
+	}
+}
+
+func TestEgressAllowlist_LegacyAzureArtifactsSchemeRelativeCredential(t *testing.T) {
+	const blob = "abcvsblobeus1d0s01.blob.core.windows.net"
+	const feedHost = "myorg.pkgs.visualstudio.com"
+	h := newEgressHandlerWithCreds(config.Credentials{
+		{"type": "python_index", "index-url": "//" + feedHost + "/_packaging/feed/pypi/simple/"},
+	})
+
+	require.Nil(t, egressResult(t, h, "https://"+feedHost+"/_packaging/feed/pypi/simple/"))
+	redirectFrom(t, h, "https://"+feedHost+"/_packaging/feed/pypi/download/package.whl",
+		http.StatusSeeOther, "https://"+blob+"/package.whl?sig=s")
+	assert.Nil(t, egressResult(t, h, "https://"+blob+"/package.whl?sig=s"))
+}
+
+func TestEgressAllowlist_LegacyAzureArtifactsTrimmedCredential(t *testing.T) {
+	const feed = "https://myorg.pkgs.visualstudio.com/_packaging/feed/pypi/simple/"
+	const source = "https://myorg.pkgs.visualstudio.com/_packaging/feed/pypi/download/package.whl"
+	const blob = "https://abcvsblob1.blob.core.windows.net/package.whl"
+	const attacker = "https://attacker.example.net/package.whl"
+	h := newEgressHandlerWithCreds(config.Credentials{
+		{"type": "python_index", "index-url": "  " + feed + "  "},
+	})
+	redirectFrom(t, h, source, http.StatusSeeOther, attacker)
+	assert.NotNil(t, egressResult(t, h, attacker), "whitespace must not bypass the target pattern")
+	redirectFrom(t, h, source, http.StatusSeeOther, blob)
+	assert.Nil(t, egressResult(t, h, blob), "trimmed credentials still permit matching targets")
+}
+
+func TestEgressAllowlist_PatternHostFailsClosedWithoutScopedSource(t *testing.T) {
+	const source = "https://myorg.pkgs.visualstudio.com/_packaging/feed/pypi/download/package.whl"
+	const attacker = "https://attacker.example.net/package.whl"
+	h := newEgressHandlerWithCreds(config.Credentials{
+		{"type": "python_index", "index-url": "https://myorg.pkgs.visualstudio.com/_packaging/feed/pypi/simple/"},
+	})
+	h.redirectTargetSources = nil
+	redirectFrom(t, h, source, http.StatusSeeOther, attacker)
+	assert.NotNil(t, egressResult(t, h, attacker), "a missing pattern source must not fall back to unrestricted learning")
+}
+
+func TestEgressAllowlist_AzureArtifactsHostOnlyRequiresScopedURL(t *testing.T) {
+	const source = "https://pkgs.dev.azure.com/MyOrg/project/_packaging/feed/pypi/download/package.whl"
+	const blob = "https://abcvsblob1.blob.core.windows.net/package.whl"
+	tests := []struct {
+		name    string
+		cred    config.Credential
+		allowed bool
+	}{
+		{"host only", config.Credential{"type": "python_index", "host": "pkgs.dev.azure.com"}, false},
+		{"host and scoped URL", config.Credential{"type": "python_index", "host": "pkgs.dev.azure.com", "index-url": "https://pkgs.dev.azure.com/MyOrg/project/_packaging/feed/pypi/simple/"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newEgressHandlerWithCreds(config.Credentials{tt.cred})
+			redirectFrom(t, h, source, http.StatusSeeOther, blob)
+			if tt.allowed {
+				assert.Nil(t, egressResult(t, h, blob))
+			} else {
+				assert.NotNil(t, egressResult(t, h, blob))
+			}
+		})
+	}
+}
+
+func TestEgressAllowlist_AzureArtifactsUnicodeDotHostRestricted(t *testing.T) {
+	const feedHost = "myorg.pkgs.visualstudio\u3002com"
+	const attacker = "https://attacker.example.net/package.whl"
+	h := newEgressHandlerWithCreds(config.Credentials{
+		{"type": "python_index", "index-url": "https://" + feedHost + "/_packaging/feed/pypi/simple/"},
+	})
+
+	redirectFrom(t, h, "https://"+feedHost+"/_packaging/feed/pypi/download/package.whl",
+		http.StatusSeeOther, attacker)
+	assert.NotNil(t, egressResult(t, h, attacker), "Unicode-dot Azure hosts must retain the storage target restriction")
+}
+
+func TestEgressAllowlist_AzureArtifactsUnicodeTrailingDotHostRestricted(t *testing.T) {
+	const blob = "abcvsblobeus1d0s01.blob.core.windows.net"
+	const attacker = "https://attacker.example.net/package.whl"
+	tests := []struct {
+		name     string
+		feed     string
+		redirect string
+	}{
+		{
+			name:     "shared Azure DevOps host",
+			feed:     "https://pkgs.dev.azure.com\u3002/MyOrg/MyProject/_packaging/feed/pypi/simple/",
+			redirect: "https://pkgs.dev.azure.com\u3002/MyOrg/guid/_packaging/guid/pypi/download/package.whl",
+		},
+		{
+			name:     "legacy Visual Studio host",
+			feed:     "https://myorg.pkgs.visualstudio.com\u3002/_packaging/feed/pypi/simple/",
+			redirect: "https://myorg.pkgs.visualstudio.com\u3002/_packaging/feed/pypi/download/package.whl",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newEgressHandlerWithCreds(config.Credentials{
+				{"type": "python_index", "index-url": tt.feed},
+			})
+
+			assert.Nil(t, egressResult(t, h, tt.feed), "configured feed host should be allowlisted before redirect")
+			redirectFrom(t, h, tt.redirect, http.StatusSeeOther, "https://"+blob+"/package.whl?sig=s")
+			assert.Nil(t, egressResult(t, h, "https://"+blob+"/package.whl?sig=s"))
+
+			redirectFrom(t, h, tt.redirect, http.StatusSeeOther, attacker)
+			assert.NotNil(t, egressResult(t, h, attacker), "Unicode trailing-dot Azure hosts must not learn arbitrary targets")
+		})
+	}
+}
+
+func TestEgressAllowlist_AzureArtifactsRedirectTargetNotLearned(t *testing.T) {
+	const feed = "https://pkgs.dev.azure.com/MyOrg/MyProject/_packaging/feed/pypi/simple/"
+	const download = "https://pkgs.dev.azure.com/MyOrg/guid/_packaging/guid/pypi/download/x.whl"
+	const blobTarget = "https://abcvsblob1.blob.core.windows.net/x"
+	tests := []struct {
+		name     string
+		creds    config.Credentials
+		source   string
+		location string
+		target   string
+	}{
+		{"no Azure Artifacts credential", config.Credentials{{"type": "git_source", "host": "github.com"}},
+			download, blobTarget, blobTarget},
+		{"target outside Azure storage", config.Credentials{{"type": "python_index", "index-url": feed}},
+			download, "https://attacker.example.net/x", "https://attacker.example.net/x"},
+		{"unmatched storage account", config.Credentials{{"type": "python_index", "index-url": feed}},
+			download, "https://other.blob.core.windows.net/x", "https://other.blob.core.windows.net/x"},
+		{"nested matching storage subdomain", config.Credentials{{"type": "python_index", "index-url": feed}},
+			download, "https://a.abcvsblob1.blob.core.windows.net/x", "https://a.abcvsblob1.blob.core.windows.net/x"},
+		{"Unicode separator creates nested matching storage subdomain", config.Credentials{{"type": "python_index", "index-url": feed}},
+			download, "https://a\u3002abcvsblob1.blob.core.windows.net/x", "https://a\u3002abcvsblob1.blob.core.windows.net/x"},
+		{"different organization on shared host", config.Credentials{{"type": "python_index", "index-url": feed}},
+			"https://pkgs.dev.azure.com/OtherOrg/project/_packaging/feed/pypi/download/x.whl", blobTarget, blobTarget},
+		{"organization path traversal", config.Credentials{{"type": "python_index", "index-url": feed}},
+			"https://pkgs.dev.azure.com/MyOrg/%2e%2e/OtherOrg/x.whl", blobTarget, blobTarget},
+		{"encoded path separator traversal", config.Credentials{{"type": "python_index", "index-url": feed}},
+			"https://pkgs.dev.azure.com/MyOrg/%2e%2e%2fOtherOrg/x.whl", blobTarget, blobTarget},
+		{"different port from default credential port", config.Credentials{{"type": "python_index", "index-url": feed}},
+			"https://pkgs.dev.azure.com:8443/MyOrg/project/_packaging/feed/pypi/download/x.whl", blobTarget, blobTarget},
+		{"different port from explicit credential port", config.Credentials{{"type": "python_index", "index-url": "https://pkgs.dev.azure.com:8443/MyOrg/project/_packaging/feed/pypi/simple/"}},
+			"https://pkgs.dev.azure.com/MyOrg/project/_packaging/feed/pypi/download/x.whl", blobTarget, blobTarget},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newEgressHandlerWithCreds(tt.creds)
+			redirectFrom(t, h, tt.source, http.StatusSeeOther, tt.location)
+
+			assert.NotNil(t, egressResult(t, h, tt.target))
 		})
 	}
 }

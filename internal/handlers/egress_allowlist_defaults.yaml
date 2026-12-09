@@ -24,8 +24,8 @@
 # the job's own credentials (dynamic hosts), never a default glob. A path-style
 # object store such as "storage.googleapis.com" exposes every bucket, so it is
 # only ever allowed as an EXACT apex host (never a glob or leading-dot form) and
-# only where a public ecosystem's downloads redirect there; see its accepted-risk
-# note in go_modules. Virtual-hosted "<bucket>.storage.googleapis.com" subdomains
+# only where a public ecosystem's downloads redirect there. Virtual-hosted
+# "<bucket>.storage.googleapis.com" subdomains
 # stay blocked as a class, and are only ever added one exact, already-registered
 # bucket at a time (see maven-central in maven), never as a glob or leading-dot
 # form. The other glob over unreserved shared storage retained here is
@@ -163,11 +163,22 @@ shared_registry_domains:
 # into the sections above, where it would expose one tenant's content to every
 # job in the world (see add-egress-allowlist-domain).
 #
-#   credential_host: matches a job's credential host exactly, or, with a leading
-#                    dot, any subdomain of that domain but not the apex.
-#   derived:         exact hosts to allow for that job. Glob and leading-dot
-#                    forms are rejected at startup: dynamic hosts are matched
-#                    exactly so that a crafted credential cannot widen them.
+#   credential_host: matches a job's credential host exactly, or, with a
+#     leading dot, any subdomain of that domain but not the apex.
+#   derived: exact hosts to allow for that job. Glob and leading-dot forms are
+#     rejected at startup: dynamic hosts are matched exactly so that a crafted
+#     credential cannot widen them.
+#   redirect_target_patterns: for rotating download hosts that cannot be listed
+#     exactly. Each is "<label glob>.<literal domain>", e.g.
+#     "*vsblob*.blob.core.windows.net"; the glob covers one DNS label and may
+#     use only * and ? around a literal. Nothing is allowed up front: when the
+#     registry returns an HTTPS redirect to a matching host, that exact host is
+#     allowed for the rest of the job. This also applies to shared hosts in the
+#     sections above.
+#   redirect_source_path_segments: bind redirects to the first N decoded URL
+#     path segments in the configured credential. Required when a host is shared
+#     across tenants and tenant identity is in the URL path. The credential
+#     must include a URL containing those segments; a host alone is insufficient.
 #
 # Every derived host is a constant. Targets whose name embeds a value taken from
 # the credential (e.g. the private ECR layer bucket, which interpolates the
@@ -196,6 +207,15 @@ registry_redirect_derivations:
   - credential_host: .myget.org
     derived:
       - mgcdn-main2.azureedge.net
+  # Azure Artifacts feeds redirect package downloads to Azure Blob storage
+  # accounts whose names rotate per download (e.g. mwxvsblobcin1d0s65).
+  - credential_host: pkgs.dev.azure.com
+    redirect_source_path_segments: 1
+    redirect_target_patterns:
+      - "*vsblob*.blob.core.windows.net"
+  - credential_host: .pkgs.visualstudio.com
+    redirect_target_patterns:
+      - "*vsblob*.blob.core.windows.net"
 
 # ecosystem_default_domains lists the public registry and CDN hosts each
 # Dependabot ecosystem needs. The map is kept keyed by ecosystem for provenance
@@ -204,8 +224,8 @@ registry_redirect_derivations:
 # a leading dot or glob pattern is present. Shared multi-tenant object stores
 # (e.g. storage.googleapis.com, which exposes every bucket via path-style URLs)
 # are avoided where possible; storage.googleapis.com is listed only as an exact
-# apex host because public Go and Dart downloads redirect there (see the
-# accepted-risk note in go_modules), and its virtual-hosted subdomains stay
+# apex host because public Go and Dart downloads redirect there, and its
+# virtual-hosted subdomains stay
 # blocked.
 #
 # Ecosystems that share an identical registry set are de-duplicated with a YAML
@@ -441,12 +461,6 @@ ecosystem_default_domains:
     # redirect archive downloads to storage.googleapis.com/<bucket>/...; public
     # ecosystems have no job credentials, so blocking the host 403s those
     # redirected fetches in enforce mode. Applied to every job via the union.
-    #
-    # RISK: this is path-style shared object storage, so allowing the apex
-    # reaches every bucket, not just the Go/Dart ones — an accepted residual
-    # exfiltration risk taken to keep public Go and Dart restores working. The
-    # apex entry does NOT match virtual-hosted "<bucket>.storage.googleapis.com"
-    # subdomains, which stay blocked unless listed exactly (see maven-central).
     - storage.googleapis.com
     # Go package documentation, read when resolving module metadata and
     # release notes. Not a module proxy.
@@ -524,12 +538,6 @@ ecosystem_default_domains:
     # NuGet download CDN backends (Azure Blob / Azure DevOps artifact storage),
     # scoped to the "vsblobprod" infix / ".vsblob." label rather than the shared
     # parent storage domains.
-    #
-    # RISK: these are NOT fully safe. An Azure storage account name is a
-    # customer-chosen 3-24 char lowercase-alphanumeric string, so "vsblobprod"
-    # is not a namespace Azure reserves — turning the shared multi-tenant storage into a
-    # possible exfiltration destination. They are retained only
-    # because NuGet restores rely on these rotating CDN hosts.
     - "*vsblobprod*.blob.core.windows.net"
     # Public community NuGet feed, serving an anonymous v3 service index.
     - pkg.kzu.app
@@ -601,13 +609,6 @@ ecosystem_default_domains:
     # rules_go's go_sdk extension reads the Go release index from
     # go.dev/dl/?mode=json during `bazel mod tidy` when go_sdk.download pins
     # only a version. Exact host; it serves the JSON directly, no redirect.
-    #
-    # RISK: go.dev also serves the Go playground's /_/share endpoint, which
-    # stores arbitrary POSTed content publicly. The allowlist is host-only
-    # and applied as a union, so this opens that endpoint to every job — an
-    # accepted residual exfiltration risk taken to keep Bazel Go toolchain
-    # resolution working. Repos can avoid the fetch entirely by pinning
-    # go_sdk.download(sdks = {...}).
     - go.dev
   julia:
     - pkg.julialang.org
