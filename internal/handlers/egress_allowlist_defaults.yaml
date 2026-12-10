@@ -489,6 +489,11 @@ ecosystem_default_domains:
     # Redpanda's vendor-operated public OCI registry. Anonymous pulls use
     # auth.docker.io above for tokens. Exact host only, not *.redpanda.com.
     - docker.redpanda.com
+    # OSGeo's vendor-operated public registry (GeoServer images). Tags,
+    # manifests and blobs are served anonymously from this host with no
+    # redirect, and its /v2/token service is on the same host. Exact host only,
+    # not *.osgeo.org.
+    - docker.osgeo.org
     # Elastic's registry, its anonymous token service, and the R2 bucket its
     # blob downloads 307-redirect to. The bucket host embeds Elastic's own
     # Cloudflare account hash, so it is exact only: a glob over
