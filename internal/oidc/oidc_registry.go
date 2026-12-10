@@ -172,12 +172,29 @@ func (r *OIDCRegistry) TryAuthCredential(req *http.Request, proxyCtx *goproxy.Pr
 			logging.RequestLogf(proxyCtx, "* authenticating request with OIDC token (host: %s)", host)
 			helpers.SetBearerAuthorization(req, token)
 		}
+	case *AWSOIDCParameters:
+		if isCodeArtifactCargoRequest(host, req.URL.Path) {
+			// Cargo sends a registry token as the whole Authorization header, and
+			// CodeArtifact's cargo endpoint answers "Bearer <token>" with a 401.
+			logging.RequestLogf(proxyCtx, "* authenticating request with OIDC cargo token (host: %s)", host)
+			helpers.SetRawAuthorization(req, token)
+		} else {
+			logging.RequestLogf(proxyCtx, "* authenticating request with OIDC token (host: %s)", host)
+			helpers.SetBearerAuthorization(req, token)
+		}
 	default:
 		logging.RequestLogf(proxyCtx, "* authenticating request with OIDC token (host: %s)", host)
 		helpers.SetBearerAuthorization(req, token)
 	}
 
 	return true
+}
+
+// isCodeArtifactCargoRequest reports whether a request is for an AWS
+// CodeArtifact cargo registry. Its index, API and download URLs all sit under
+// https://<domain>-<owner>.d.codeartifact.<region>.amazonaws.com/cargo/<repository>/
+func isCodeArtifactCargoRequest(host, path string) bool {
+	return strings.Contains(host, ".d.codeartifact.") && strings.HasPrefix(path, "/cargo/")
 }
 
 // addEntry parses a URL or hostname string and adds a credential entry
