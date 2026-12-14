@@ -586,6 +586,7 @@ func TestEgressAllowlist_NewExactDomainsAllowed(t *testing.T) {
 		"https://packages.confluent.io/maven/pkg.jar",
 		"https://adsbynimbus-public.s3.amazonaws.com/iOS/spm/collection.json",
 		"https://dl.bitdrift.io/sdk/ios/capture-0.51.0/Capture-swift-6.4.zip",
+		"https://sdk.didomi.io/ios/didomi-ios-sdk-2.55.0-xcframework.zip",
 	} {
 		assert.Nil(t, egressResult(t, h, allowed), "new exact host allowed: "+allowed)
 	}
@@ -792,6 +793,7 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 		"https://evil.releases.adjoe.io/payload",
 		"https://evil.nuget.sitecore.com/payload",
 		"https://evil.artifacts.sitecore.com/payload",
+		"https://evil.sdk.didomi.io/payload",
 	}
 
 	// Sibling hosts: names sharing a parent with an added entry. These pin the
@@ -817,6 +819,7 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 		"https://attacker.temporal.io/payload",
 		"https://attacker.mage-os.org/payload",
 		"https://attacker.sitecore.com/payload",
+		"https://attacker.didomi.io/payload",
 		// Cloudsmith is multi-tenant with the tenant in the URL path, and the
 		// allowlist authorizes the hostname only. Neither the tenant subdomain
 		// form nor the shared download hosts may be globally allowed.

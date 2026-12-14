@@ -792,5 +792,9 @@ ecosystem_default_domains:
     # (aws-amplify/aws-sdk-ios-spm). Anonymous, no redirect.
     # Exact: amplify.aws also fronts AWS's Amplify docs and console hosts.
     - releases.amplify.aws
+    # Didomi's iOS SDK host, serving the xcframework.zip binaryTarget declared
+    # in the vendor's public Package.swift (didomi/didomi-ios-sdk-spm).
+    # Anonymous, no redirect. Exact: other didomi.io hosts are unrelated.
+    - sdk.didomi.io
   vcpkg: []
   pre_commit: []
