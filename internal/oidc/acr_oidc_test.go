@@ -72,6 +72,7 @@ func TestAcrLoginServer(t *testing.T) {
 		{"same host in all fields", config.Credential{"registry": "a.azurecr.io", "url": "https://a.azurecr.io/x", "host": "a.azurecr.io"}, "a.azurecr.io"},
 		{"conflicting ACR hosts", config.Credential{"registry": "a.azurecr.io", "url": "https://b.azurecr.io"}, ""},
 		{"non-ACR registry with ACR host", config.Credential{"registry": "attacker.example", "host": "myregistry.azurecr.io"}, ""},
+		{"field without host", config.Credential{"registry": "/foo", "url": "https://myregistry.azurecr.io"}, ""},
 		{"ACR registry with non-ACR url", config.Credential{"registry": "myregistry.azurecr.io", "url": "https://attacker.example"}, ""},
 		{"azure devops", config.Credential{"url": "https://pkgs.dev.azure.com/org/_packaging/feed/npm/registry"}, ""},
 		{"suffix only", config.Credential{"registry": "azurecr.io"}, ""},

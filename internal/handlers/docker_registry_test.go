@@ -875,8 +875,8 @@ func TestDockerRegistryHandlerAzureOIDCConflictingACRHost(t *testing.T) {
 	proxyCtx := &goproxy.ProxyCtx{}
 	req = handleRequestAndClose(handler, req, proxyCtx)
 	assert.Nil(t, proxyCtx.RoundTripper, "no ACR token flow for another host")
-	_, _, hasBasic := req.BasicAuth()
-	assert.False(t, hasBasic, "ACR refresh token is not sent to another host")
+	// Not ACR, so the existing Azure DevOps OIDC flow applies to the matched host.
+	assertHasTokenAuth(t, req, "Bearer", "entra-token", "Azure DevOps token, not the ACR refresh token")
 	assert.Equal(t, 0, exchangeCalls, "no ACR refresh token is requested")
 }
 

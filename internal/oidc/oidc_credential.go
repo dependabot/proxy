@@ -116,7 +116,7 @@ func acrLoginServer(cred config.Credential) string {
 			return ""
 		}
 		host := strings.ToLower(parsed.Hostname())
-		if loginServer != "" && host != loginServer {
+		if host == "" || (loginServer != "" && host != loginServer) {
 			return ""
 		}
 		loginServer = host
