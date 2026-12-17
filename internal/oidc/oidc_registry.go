@@ -160,6 +160,12 @@ func (r *OIDCRegistry) TryAuthCredential(req *http.Request, proxyCtx *goproxy.Pr
 		return false
 	}
 
+	if credential.IsACR() {
+		logging.RequestLogf(proxyCtx, "* authenticating request with OIDC ACR refresh token (host: %s)", host)
+		helpers.SetBasicAuthorization(req, ACRRefreshTokenUsername, token)
+		return true
+	}
+
 	switch credential.parameters.(type) {
 	case *CloudsmithOIDCParameters:
 		logging.RequestLogf(proxyCtx, "* authenticating request with OIDC API key (host: %s)", host)

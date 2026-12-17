@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
@@ -38,6 +39,17 @@ const (
 	// https://github.com/google-github-actions/auth#inputs-workload-identity-federation
 	// https://github.com/dependabot/proxy/issues/262
 	gcpDirectWIFExpiryBuffer = 4 * time.Minute
+
+	// Entra ID scopes. The ACR scope works for every registry; ARM-scoped tokens
+	// fail when a registry disables authentication-as-arm.
+	// https://learn.microsoft.com/azure/container-registry/container-registry-disable-authentication-as-arm
+	azureDevOpsScope = "499b84ac-1321-427f-aa17-267ca6975798/.default"
+	azureACRScope    = "https://containerregistry.azure.net/.default"
+
+	// ACRRefreshTokenUsername tells ACR that the password is an ACR refresh token.
+	// https://github.com/Azure/acr/blob/main/docs/AAD-OAuth.md
+	ACRRefreshTokenUsername = "00000000-0000-0000-0000-000000000000"
+	acrHostSuffix           = ".azurecr.io"
 )
 
 // tokenResponse represents the response from GitHub's OIDC provider
@@ -246,7 +258,11 @@ type OIDCAccessToken struct {
 // githubToken: The GitHub Actions OIDC token obtained via GetTokenForAzureADExchange
 //
 // Returns an Azure AD access token scoped for Azure DevOps (499b84ac-1321-427f-aa17-267ca6975798/.default)
-func GetAzureAccessToken(ctx context.Context, params AzureOIDCParameters, githubToken string, client *http.Client) (_ *OIDCAccessToken, err error) {
+func GetAzureAccessToken(ctx context.Context, params AzureOIDCParameters, githubToken string, client *http.Client) (*OIDCAccessToken, error) {
+	return getAzureAccessTokenWithScope(ctx, params, githubToken, azureDevOpsScope, client)
+}
+
+func getAzureAccessTokenWithScope(ctx context.Context, params AzureOIDCParameters, githubToken, scope string, client *http.Client) (_ *OIDCAccessToken, err error) {
 	if err := validateHTTPClient(client); err != nil {
 		return nil, err
 	}
@@ -260,15 +276,12 @@ func GetAzureAccessToken(ctx context.Context, params AzureOIDCParameters, github
 		return nil, fmt.Errorf("GitHub token is required")
 	}
 
-	// Azure DevOps scope
-	const azureDevOpsScope = "499b84ac-1321-427f-aa17-267ca6975798/.default"
-
 	tokenURL := fmt.Sprintf("https://login.microsoftonline.com/%s/oauth2/v2.0/token", params.TenantID)
 
 	// Prepare form data for token request
 	formData := url.Values{}
 	formData.Set("client_id", params.ClientID)
-	formData.Set("scope", azureDevOpsScope)
+	formData.Set("scope", scope)
 	formData.Set("client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
 	formData.Set("client_assertion", githubToken)
 	formData.Set("grant_type", "client_credentials")
@@ -331,6 +344,118 @@ func GetAzureAccessTokenForDevOps(ctx context.Context, params AzureOIDCParameter
 	}
 
 	return azureToken, nil
+}
+
+// acrExchangeResponse is the response from the ACR /oauth2/exchange endpoint.
+type acrExchangeResponse struct {
+	RefreshToken string `json:"refresh_token"`
+}
+
+// GetACRRefreshToken exchanges an Entra ID access token for an ACR refresh token.
+// https://github.com/Azure/acr/blob/main/docs/AAD-OAuth.md
+func GetACRRefreshToken(ctx context.Context, registry, tenantID string, entraToken *OIDCAccessToken, client *http.Client) (_ *OIDCAccessToken, err error) {
+	if err := validateHTTPClient(client); err != nil {
+		return nil, err
+	}
+	if !strings.HasSuffix(registry, acrHostSuffix) {
+		return nil, fmt.Errorf("not an Azure Container Registry login server: %q", registry)
+	}
+	if entraToken == nil || entraToken.Token == "" {
+		return nil, fmt.Errorf("entra ID access token is required")
+	}
+
+	formData := url.Values{}
+	formData.Set("grant_type", "access_token")
+	formData.Set("service", registry)
+	formData.Set("tenant", tenantID)
+	formData.Set("access_token", entraToken.Token)
+
+	exchangeURL := (&url.URL{Scheme: "https", Host: registry, Path: "/oauth2/exchange"}).String()
+	req, err := http.NewRequestWithContext(ctx, "POST", exchangeURL, strings.NewReader(formData.Encode()))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create ACR exchange request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", "dependabot-proxy/1.0")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to execute ACR exchange request: %w", err)
+	}
+	defer closeBody(resp.Body, &err)
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read ACR exchange response body: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("ACR exchange returned status %d: %s", resp.StatusCode, string(body))
+	}
+
+	var exchangeResp acrExchangeResponse
+	if err := json.Unmarshal(body, &exchangeResp); err != nil {
+		return nil, fmt.Errorf("failed to parse ACR exchange response: %w", err)
+	}
+	if exchangeResp.RefreshToken == "" {
+		return nil, fmt.Errorf("ACR exchange response does not contain a refresh token")
+	}
+
+	// Cache the refresh token no longer than the Entra token or its own expiry.
+	expiresIn := entraToken.ExpiresIn
+	if exp, ok := jwtExpiry(exchangeResp.RefreshToken); ok {
+		if untilExp := time.Until(exp); untilExp < expiresIn {
+			expiresIn = untilExp
+		}
+	}
+
+	return &OIDCAccessToken{
+		Token:     exchangeResp.RefreshToken,
+		ExpiresIn: expiresIn,
+	}, nil
+}
+
+// GetAzureACRRefreshToken fetches a GitHub OIDC token, exchanges it for an
+// ACR-scoped Entra ID token, and exchanges that for an ACR refresh token.
+func GetAzureACRRefreshToken(ctx context.Context, params AzureOIDCParameters, client *http.Client) (*OIDCAccessToken, error) {
+	if !IsOIDCConfigured() {
+		return nil, fmt.Errorf("GitHub Actions OIDC is not configured")
+	}
+
+	githubToken, err := GetTokenForAzureADExchange(ctx, client)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get GitHub OIDC token: %w", err)
+	}
+
+	entraToken, err := getAzureAccessTokenWithScope(ctx, params, githubToken, azureACRScope, client)
+	if err != nil {
+		return nil, fmt.Errorf("failed to exchange GitHub token for Azure token: %w", err)
+	}
+
+	refreshToken, err := GetACRRefreshToken(ctx, params.ACRRegistry, params.TenantID, entraToken, client)
+	if err != nil {
+		return nil, fmt.Errorf("failed to exchange Azure token for ACR refresh token: %w", err)
+	}
+
+	return refreshToken, nil
+}
+
+// jwtExpiry returns the exp claim of a JWT without verifying the signature.
+func jwtExpiry(token string) (time.Time, bool) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return time.Time{}, false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return time.Time{}, false
+	}
+	var claims struct {
+		Exp int64 `json:"exp"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil || claims.Exp == 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(claims.Exp, 0), true
 }
 
 // GetJFrogAccessToken exchanges a GitHub Actions OIDC token for a JFrog access token

@@ -140,7 +140,7 @@ func (h *DockerRegistryHandler) HandleRequest(req *http.Request, proxyCtx *gopro
 	}
 
 	oidcCredential := h.oidcRegistry.CredentialForRequest(req)
-	if h.oidcRegistry.TryAuthCredential(req, proxyCtx, oidcCredential) {
+	if h.tryOIDCCredential(req, proxyCtx, oidcCredential) {
 		return req, nil
 	}
 	if hasUsableAuthorization(req) {
@@ -219,7 +219,7 @@ func (h *DockerRegistryHandler) authenticateHostFallback(req *http.Request, prox
 	if oidcCredential != nil {
 		logging.RequestLogf(proxyCtx, "* no docker registry credential path matched, trying host fallback OIDC credential (host: %s, credential path: %s)",
 			req.URL.Hostname(), oidcCredential.path)
-		if h.oidcRegistry.TryAuthCredential(req, proxyCtx, oidcCredential.credential) {
+		if h.tryOIDCCredential(req, proxyCtx, oidcCredential.credential) {
 			return
 		}
 	}
@@ -228,6 +228,28 @@ func (h *DockerRegistryHandler) authenticateHostFallback(req *http.Request, prox
 			req.URL.Hostname(), staticCredential.path)
 		h.authenticateWithCredential(req, proxyCtx, staticCredential, matchedPath)
 	}
+}
+
+// tryOIDCCredential authenticates req with an OIDC credential. An ACR refresh
+// token goes through the Docker token flow, like a static username/password.
+func (h *DockerRegistryHandler) tryOIDCCredential(
+	req *http.Request,
+	proxyCtx *goproxy.ProxyCtx,
+	credential *oidc.OIDCCredential,
+) bool {
+	if credential == nil || !credential.IsACR() {
+		return h.oidcRegistry.TryAuthCredential(req, proxyCtx, credential)
+	}
+
+	token, err := oidc.GetOrRefreshOIDCToken(credential, req.Context())
+	if err != nil {
+		logging.RequestLogf(proxyCtx, "* failed to get %s token via OIDC for %s: %v", credential.Provider(), req.URL.Hostname(), err)
+		return false
+	}
+
+	logging.RequestLogf(proxyCtx, "* authenticating docker registry request with OIDC ACR refresh token (host: %s)", req.URL.Hostname())
+	h.setTokenFlowRoundTripper(req, proxyCtx, "", oidc.ACRRefreshTokenUsername, token)
+	return true
 }
 
 func (h *DockerRegistryHandler) authenticateWithCredential(
@@ -243,15 +265,25 @@ func (h *DockerRegistryHandler) authenticateWithCredential(
 	}
 
 	logging.RequestLogf(proxyCtx, "* authenticating docker registry request (host: %s)", req.URL.Hostname())
+	h.setTokenFlowRoundTripper(req, proxyCtx, matchedPath, cred.getUsername(), cred.getPassword())
+}
+
+// setTokenFlowRoundTripper sends req with basic auth and, on a bearer
+// challenge, gets a registry token with the same username and password.
+func (h *DockerRegistryHandler) setTokenFlowRoundTripper(
+	req *http.Request,
+	proxyCtx *goproxy.ProxyCtx,
+	matchedPath, username, password string,
+) {
 	transport := &registry.BasicTransport{
 		Transport: &registry.TokenTransport{
 			Transport: h.transport,
-			Username:  cred.getUsername(),
-			Password:  cred.getPassword(),
+			Username:  username,
+			Password:  password,
 		},
 		URL:      (&url.URL{Scheme: req.URL.Scheme, Host: req.URL.Host}).String() + matchedPath,
-		Username: cred.getUsername(),
-		Password: cred.getPassword(),
+		Username: username,
+		Password: password,
 	}
 	proxyCtx.RoundTripper = &dockerRegistryRoundTripper{
 		transport: transport,

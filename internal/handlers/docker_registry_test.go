@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dependabot/proxy/internal/config"
+	"github.com/dependabot/proxy/internal/oidc"
 	"github.com/dependabot/proxy/internal/testhelpers"
 )
 
@@ -761,4 +762,82 @@ func (c *mockECRClient) GetAuthorizationToken(
 			},
 		},
 	}, nil
+}
+
+func TestDockerRegistryHandlerAzureOIDCForACR(t *testing.T) {
+	const (
+		tokenURL     = "https://token.actions.example.com" //nolint:gosec // test URL
+		acrHost      = "myregistry.azurecr.io"
+		refreshToken = "acr-refresh-token" //nolint:gosec // test fixture
+		accessToken  = "acr-access-token"  //nolint:gosec // test fixture
+	)
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", tokenURL)
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "request-token")
+
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+	httpmock.RegisterResponder(http.MethodGet, tokenURL,
+		httpmock.NewStringResponder(http.StatusOK, `{"count":1,"value":"github-token"}`))
+	httpmock.RegisterResponder(http.MethodPost, "https://login.microsoftonline.com/acr-tenant/oauth2/v2.0/token",
+		func(req *http.Request) (*http.Response, error) {
+			require.NoError(t, req.ParseForm())
+			assert.Equal(t, "https://containerregistry.azure.net/.default", req.PostForm.Get("scope"))
+			return httpmock.NewStringResponse(http.StatusOK,
+				`{"access_token":"entra-token","expires_in":3600,"token_type":"Bearer"}`), nil
+		})
+	exchangeCalls := 0
+	httpmock.RegisterResponder(http.MethodPost, "https://"+acrHost+"/oauth2/exchange",
+		func(req *http.Request) (*http.Response, error) {
+			exchangeCalls++
+			require.NoError(t, req.ParseForm())
+			assert.Equal(t, "entra-token", req.PostForm.Get("access_token"))
+			return httpmock.NewStringResponse(http.StatusOK, `{"refresh_token":"`+refreshToken+`"}`), nil
+		})
+	httpmock.RegisterResponder(http.MethodGet, "https://"+acrHost+"/oauth2/token",
+		func(req *http.Request) (*http.Response, error) {
+			user, pass, ok := req.BasicAuth()
+			if !ok || user != oidc.ACRRefreshTokenUsername || pass != refreshToken {
+				return httpmock.NewStringResponse(http.StatusUnauthorized, `{}`), nil
+			}
+			assert.Equal(t, "repository:myimage:metadata_read", req.URL.Query().Get("scope"))
+			return httpmock.NewStringResponse(http.StatusOK, `{"access_token":"`+accessToken+`"}`), nil
+		})
+	httpmock.RegisterResponder(http.MethodGet, "https://"+acrHost+"/v2/myimage/tags/list",
+		func(req *http.Request) (*http.Response, error) {
+			if req.Header.Get("Authorization") == "Bearer "+accessToken {
+				return httpmock.NewStringResponse(http.StatusOK, `{"name":"myimage","tags":["1.2.2"]}`), nil
+			}
+			resp := httpmock.NewStringResponse(http.StatusUnauthorized, `{}`)
+			resp.Header.Set("WWW-Authenticate",
+				`Bearer realm="https://`+acrHost+`/oauth2/token",service="`+acrHost+`",scope="repository:myimage:metadata_read"`)
+			return resp, nil
+		})
+
+	handler := NewDockerRegistryHandler(config.Credentials{
+		{
+			"type":      "docker_registry",
+			"registry":  acrHost,
+			"tenant-id": "acr-tenant",
+			"client-id": "acr-client",
+		},
+	}, testOIDCClient, nil)
+
+	for range 2 {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+			"https://"+acrHost+"/v2/myimage/tags/list", nil)
+		proxyCtx := &goproxy.ProxyCtx{}
+		req = handleRequestAndClose(handler, req, proxyCtx)
+
+		rt, ok := proxyCtx.RoundTripper.(*dockerRegistryRoundTripper)
+		require.True(t, ok, "ACR OIDC credential uses the docker token flow")
+		transport := rt.transport.(*registry.BasicTransport)
+		assert.Equal(t, oidc.ACRRefreshTokenUsername, transport.Username)
+		assert.Equal(t, refreshToken, transport.Password)
+
+		resp, err := proxyCtx.RoundTripper.RoundTrip(req, proxyCtx)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+	}
+	assert.Equal(t, 1, exchangeCalls, "ACR refresh token is cached between requests")
 }
