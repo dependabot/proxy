@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -35,6 +36,7 @@ type DockerRegistryHandler struct {
 	credentials     []*dockerRegistryCredentials
 	oidcCredentials []*dockerOIDCCredential
 	transport       http.RoundTripper
+	tokenTimeout    time.Duration
 	oidcRegistry    *oidc.OIDCRegistry
 }
 
@@ -44,6 +46,7 @@ func NewDockerRegistryHandler(creds config.Credentials, client *http.Client, get
 	handler := DockerRegistryHandler{
 		credentials:  []*dockerRegistryCredentials{},
 		transport:    client.Transport,
+		tokenTimeout: client.Timeout,
 		oidcRegistry: oidcRegistry,
 	}
 
@@ -237,7 +240,7 @@ func (h *DockerRegistryHandler) tryOIDCCredential(
 	credential *oidc.OIDCCredential,
 ) bool {
 	if credential != nil && credential.IsACR() {
-		return tryACRTokenFlow(req, proxyCtx, credential, h.transport, "docker registry")
+		return tryACRTokenFlow(req, proxyCtx, credential, h.transport, h.tokenTimeout, "docker registry")
 	}
 	return h.oidcRegistry.TryAuthCredential(req, proxyCtx, credential)
 }

@@ -7,7 +7,6 @@ import (
 
 	"github.com/elazarl/goproxy"
 	"github.com/jarcoal/httpmock"
-	"github.com/stackrox/docker-registry-client/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -134,9 +133,8 @@ func TestHelmRegistryHandlerAzureOIDCForACR(t *testing.T) {
 
 		rt, ok := proxyCtx.RoundTripper.(*dockerRegistryRoundTripper)
 		require.True(t, ok, "ACR OIDC credential uses the OCI token flow")
-		transport := rt.transport.(*registry.BasicTransport)
-		assert.Equal(t, oidc.ACRRefreshTokenUsername, transport.Username)
-		assert.Equal(t, "acr-refresh-token", transport.Password)
+		transport := rt.transport.(*acrTokenFlowTransport)
+		assert.Equal(t, "acr-refresh-token", transport.refreshToken)
 
 		resp, err := proxyCtx.RoundTripper.RoundTrip(req, proxyCtx)
 		require.NoError(t, err)
@@ -225,6 +223,6 @@ func TestHelmRegistryHandlerKeepsDockerACRTransportOnSharedHost(t *testing.T) {
 
 	rt, ok := proxyCtx.RoundTripper.(*dockerRegistryRoundTripper)
 	require.True(t, ok, "token flow transport is set")
-	transport := rt.transport.(*registry.BasicTransport)
-	assert.Equal(t, "refresh-entra-docker-client", transport.Password, "Docker identity is kept, not replaced by the Helm identity")
+	transport := rt.transport.(*acrTokenFlowTransport)
+	assert.Equal(t, "refresh-entra-docker-client", transport.refreshToken, "Docker identity is kept, not replaced by the Helm identity")
 }

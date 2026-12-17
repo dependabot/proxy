@@ -833,9 +833,9 @@ func TestDockerRegistryHandlerAzureOIDCForACR(t *testing.T) {
 
 		rt, ok := proxyCtx.RoundTripper.(*dockerRegistryRoundTripper)
 		require.True(t, ok, "ACR OIDC credential uses the docker token flow: "+origin)
-		transport := rt.transport.(*registry.BasicTransport)
-		assert.Equal(t, oidc.ACRRefreshTokenUsername, transport.Username)
-		assert.Equal(t, refreshToken, transport.Password)
+		transport := rt.transport.(*acrTokenFlowTransport)
+		assert.Equal(t, refreshToken, transport.refreshToken)
+		assert.Equal(t, testOIDCClient.Timeout, transport.timeout)
 
 		resp, err := proxyCtx.RoundTripper.RoundTrip(req, proxyCtx)
 		require.NoError(t, err)

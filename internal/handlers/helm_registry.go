@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/elazarl/goproxy"
 
@@ -16,6 +17,7 @@ type HelmRegistryHandler struct {
 	credentials  []helmRegistryCredentials
 	oidcRegistry *oidc.OIDCRegistry
 	transport    http.RoundTripper
+	tokenTimeout time.Duration
 }
 
 type helmRegistryCredentials struct {
@@ -30,6 +32,7 @@ func NewHelmRegistryHandler(creds config.Credentials, client *http.Client) *Helm
 		credentials:  []helmRegistryCredentials{},
 		oidcRegistry: oidc.NewOIDCRegistry(client),
 		transport:    client.Transport,
+		tokenTimeout: client.Timeout,
 	}
 
 	for _, cred := range creds {
@@ -77,7 +80,7 @@ func (h *HelmRegistryHandler) HandleRequest(req *http.Request, proxyCtx *goproxy
 		if _, ok := proxyCtx.RoundTripper.(*dockerRegistryRoundTripper); ok {
 			return req, nil
 		}
-		if tryACRTokenFlow(req, proxyCtx, oidcCredential, h.transport, "helm registry") {
+		if tryACRTokenFlow(req, proxyCtx, oidcCredential, h.transport, h.tokenTimeout, "helm registry") {
 			return req, nil
 		}
 	} else if h.oidcRegistry.TryAuthCredential(req, proxyCtx, oidcCredential) {
