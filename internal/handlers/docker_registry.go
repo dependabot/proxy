@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"encoding/base64"
-	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -13,7 +12,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
 	"github.com/elazarl/goproxy"
-	"github.com/stackrox/docker-registry-client/registry"
 
 	"github.com/dependabot/proxy/internal/config"
 	"github.com/dependabot/proxy/internal/helpers"
@@ -238,40 +236,10 @@ func (h *DockerRegistryHandler) tryOIDCCredential(
 	proxyCtx *goproxy.ProxyCtx,
 	credential *oidc.OIDCCredential,
 ) bool {
-	if credential == nil || !credential.IsACR() {
-		return h.oidcRegistry.TryAuthCredential(req, proxyCtx, credential)
+	if credential != nil && credential.IsACR() {
+		return tryACRTokenFlow(req, proxyCtx, credential, h.transport, "docker registry")
 	}
-	if !credential.ACRTokenAllowedForHost(req.URL.Hostname()) {
-		logging.RequestLogf(proxyCtx, "* not sending ACR refresh token to a different host (host: %s)", req.URL.Hostname())
-		return false
-	}
-
-	token, err := oidc.GetOrRefreshOIDCToken(credential, req.Context())
-	if err != nil {
-		logging.RequestLogf(proxyCtx, "* failed to get %s token via OIDC for %s: %v", credential.Provider(), req.URL.Hostname(), err)
-		return false
-	}
-
-	logging.RequestLogf(proxyCtx, "* authenticating docker registry request with OIDC ACR refresh token (host: %s)", req.URL.Hostname())
-	origin := &acrOriginTransport{next: h.transport, host: req.URL.Hostname()}
-	h.setTokenFlowRoundTripper(req, proxyCtx, origin, "", oidc.ACRRefreshTokenUsername, token)
-	return true
-}
-
-// acrOriginTransport only lets requests to the registry's HTTPS origin through.
-// The token challenge realm and its redirects come from the server, so this
-// keeps the ACR refresh token from going to another host or over HTTP.
-type acrOriginTransport struct {
-	next http.RoundTripper
-	host string
-}
-
-func (t *acrOriginTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	port := req.URL.Port()
-	if req.URL.Scheme != "https" || !strings.EqualFold(req.URL.Hostname(), t.host) || (port != "" && port != "443") {
-		return nil, fmt.Errorf("refusing to send ACR credentials to %s://%s, expected https://%s", req.URL.Scheme, req.URL.Host, t.host)
-	}
-	return t.next.RoundTrip(req)
+	return h.oidcRegistry.TryAuthCredential(req, proxyCtx, credential)
 }
 
 func (h *DockerRegistryHandler) authenticateWithCredential(
@@ -287,30 +255,7 @@ func (h *DockerRegistryHandler) authenticateWithCredential(
 	}
 
 	logging.RequestLogf(proxyCtx, "* authenticating docker registry request (host: %s)", req.URL.Hostname())
-	h.setTokenFlowRoundTripper(req, proxyCtx, h.transport, matchedPath, cred.getUsername(), cred.getPassword())
-}
-
-// setTokenFlowRoundTripper sends req with basic auth and, on a bearer
-// challenge, gets a registry token with the same username and password.
-func (h *DockerRegistryHandler) setTokenFlowRoundTripper(
-	req *http.Request,
-	proxyCtx *goproxy.ProxyCtx,
-	next http.RoundTripper,
-	matchedPath, username, password string,
-) {
-	transport := &registry.BasicTransport{
-		Transport: &registry.TokenTransport{
-			Transport: next,
-			Username:  username,
-			Password:  password,
-		},
-		URL:      (&url.URL{Scheme: req.URL.Scheme, Host: req.URL.Host}).String() + matchedPath,
-		Username: username,
-		Password: password,
-	}
-	proxyCtx.RoundTripper = &dockerRegistryRoundTripper{
-		transport: transport,
-	}
+	setTokenFlowRoundTripper(req, proxyCtx, h.transport, matchedPath, cred.getUsername(), cred.getPassword())
 }
 
 func dockerCredentialMatchesRequest(

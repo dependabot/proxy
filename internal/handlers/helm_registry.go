@@ -15,6 +15,7 @@ import (
 type HelmRegistryHandler struct {
 	credentials  []helmRegistryCredentials
 	oidcRegistry *oidc.OIDCRegistry
+	transport    http.RoundTripper
 }
 
 type helmRegistryCredentials struct {
@@ -28,6 +29,7 @@ func NewHelmRegistryHandler(creds config.Credentials, client *http.Client) *Helm
 	handler := HelmRegistryHandler{
 		credentials:  []helmRegistryCredentials{},
 		oidcRegistry: oidc.NewOIDCRegistry(client),
+		transport:    client.Transport,
 	}
 
 	for _, cred := range creds {
@@ -68,8 +70,14 @@ func (h *HelmRegistryHandler) HandleRequest(req *http.Request, proxyCtx *goproxy
 		return req, nil
 	}
 
-	// Try OIDC credentials first
-	if h.oidcRegistry.TryAuth(req, proxyCtx) {
+	// Try OIDC credentials first. ACR needs the OCI token flow, as in the
+	// Docker registry handler.
+	oidcCredential := h.oidcRegistry.CredentialForRequest(req)
+	if oidcCredential != nil && oidcCredential.IsACR() {
+		if tryACRTokenFlow(req, proxyCtx, oidcCredential, h.transport, "helm registry") {
+			return req, nil
+		}
+	} else if h.oidcRegistry.TryAuthCredential(req, proxyCtx, oidcCredential) {
 		return req, nil
 	}
 
