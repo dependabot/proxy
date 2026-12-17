@@ -74,6 +74,9 @@ func (h *HelmRegistryHandler) HandleRequest(req *http.Request, proxyCtx *goproxy
 	// Docker registry handler.
 	oidcCredential := h.oidcRegistry.CredentialForRequest(req)
 	if oidcCredential != nil && oidcCredential.IsACR() {
+		if _, ok := proxyCtx.RoundTripper.(*dockerRegistryRoundTripper); ok {
+			return req, nil
+		}
 		if tryACRTokenFlow(req, proxyCtx, oidcCredential, h.transport, "helm registry") {
 			return req, nil
 		}
