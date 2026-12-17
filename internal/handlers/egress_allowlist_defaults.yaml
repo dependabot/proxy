@@ -524,6 +524,16 @@ ecosystem_default_domains:
     # images still need an NGC API key under `registries:`.
     - nvcr.io
     - layers.nvcr.io
+    # IBM Cloud Container Registry's global host. Alongside customer namespaces
+    # it serves IBM's public images (e.g. icr.io/appcafe/open-liberty). /v2/
+    # advertises a Bearer realm on the same host (icr.io/oauth/token), which
+    # issues anonymous pull-only tokens for public repositories and 401s for
+    # non-public repositories or push scopes. Blobs 307-redirect to dd2.icr.io,
+    # which serves only URLs signed by icr.io and 403s unsigned requests. Exact
+    # only: the Entitled Registry (cp.icr.io) and the regional registries
+    # (e.g. us.icr.io) need credentials and belong in `registries:`.
+    - icr.io
+    - dd2.icr.io
   docker_compose: *docker_registries
   nuget:
     - api.nuget.org

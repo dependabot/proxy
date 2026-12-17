@@ -280,6 +280,12 @@ func TestEgressAllowlist_PublicVendorOCIRegistriesAllowed(t *testing.T) {
 		"https://nvcr.io/v2/nvidia/distroless/go/manifests/v4.1.4",
 		"https://nvcr.io/proxy_auth?account&scope=repository:nvidia/cuda:pull&service=registry",
 		"https://layers.nvcr.io/registry/docker/registry/v2/blobs/sha256/ab/abc/data",
+		// IBM Cloud Container Registry: same-host token service, and blobs
+		// 307-redirect to its signed-URL download host.
+		"https://icr.io/v2/appcafe/open-liberty/tags/list",
+		"https://icr.io/v2/appcafe/open-liberty/manifests/latest",
+		"https://icr.io/oauth/token?scope=repository:appcafe/open-liberty:pull&service=registry",
+		"https://dd2.icr.io/v2/appcafe/open-liberty/blobs/sha256:abc",
 	} {
 		assert.Nil(t, egressResult(t, h, allowed), "public vendor OCI host allowed: "+allowed)
 	}
@@ -792,6 +798,8 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 		"https://evil.releases.adjoe.io/payload",
 		"https://evil.nuget.sitecore.com/payload",
 		"https://evil.artifacts.sitecore.com/payload",
+		"https://evil.icr.io/payload",
+		"https://evil.dd2.icr.io/payload",
 	}
 
 	// Sibling hosts: names sharing a parent with an added entry. These pin the
@@ -817,6 +825,9 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 		"https://attacker.temporal.io/payload",
 		"https://attacker.mage-os.org/payload",
 		"https://attacker.sitecore.com/payload",
+		// IBM's Entitled Registry and regional registries need credentials.
+		"https://cp.icr.io/v2/cp/cp4i/ace-server/tags/list",
+		"https://us.icr.io/v2/",
 		// Cloudsmith is multi-tenant with the tenant in the URL path, and the
 		// allowlist authorizes the hostname only. Neither the tenant subdomain
 		// form nor the shared download hosts may be globally allowed.
