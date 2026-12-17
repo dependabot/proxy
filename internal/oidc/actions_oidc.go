@@ -306,7 +306,7 @@ func getAzureAccessTokenWithScope(ctx context.Context, params AzureOIDCParameter
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("azure AD returned status %d: %s", resp.StatusCode, string(body))
+		return nil, &httpStatusError{StatusCode: resp.StatusCode, msg: fmt.Sprintf("azure AD returned status %d: %s", resp.StatusCode, string(body))}
 	}
 
 	var tokenResp azureTokenResponse
@@ -344,6 +344,25 @@ func GetAzureAccessTokenForDevOps(ctx context.Context, params AzureOIDCParameter
 	}
 
 	return azureToken, nil
+}
+
+// httpStatusError is a non-success HTTP response from a token endpoint.
+type httpStatusError struct {
+	StatusCode int
+	msg        string
+}
+
+func (e *httpStatusError) Error() string { return e.msg }
+
+// isTemporaryTokenError reports whether a token request may succeed on retry:
+// a network error, timeout, cancellation, 429, or 5xx response.
+func isTemporaryTokenError(err error) bool {
+	var statusErr *httpStatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.StatusCode == http.StatusTooManyRequests || statusErr.StatusCode >= http.StatusInternalServerError
+	}
+	var urlErr *url.Error
+	return errors.As(err, &urlErr) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // acrExchangeResponse is the response from the ACR /oauth2/exchange endpoint.
@@ -394,7 +413,7 @@ func GetACRRefreshToken(ctx context.Context, registry, tenantID string, entraTok
 		return nil, fmt.Errorf("failed to read ACR exchange response body: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("ACR exchange returned status %d: %s", resp.StatusCode, string(body))
+		return nil, &httpStatusError{StatusCode: resp.StatusCode, msg: fmt.Sprintf("ACR exchange returned status %d: %s", resp.StatusCode, string(body))}
 	}
 
 	var exchangeResp acrExchangeResponse

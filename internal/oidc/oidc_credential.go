@@ -275,7 +275,10 @@ func GetOrRefreshOIDCToken(cred *OIDCCredential, ctx context.Context) (string, e
 	}
 
 	if err != nil {
-		cred.isRejected = true
+		// Keep ACR retryable after a temporary failure of one of its token calls.
+		if !cred.IsACR() || !isTemporaryTokenError(err) {
+			cred.isRejected = true
+		}
 		return "", fmt.Errorf("failed to get %s access token: %w", cred.Provider(), err)
 	}
 

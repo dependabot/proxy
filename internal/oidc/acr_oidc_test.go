@@ -1,7 +1,9 @@
 package oidc
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -247,4 +249,94 @@ func TestGetACRRefreshTokenExpiryWithoutEntraExpiry(t *testing.T) {
 	token, err := GetACRRefreshToken(t.Context(), testACRRegistry, testACRTenant, entra, testHTTPClient)
 	require.NoError(t, err)
 	assert.Greater(t, token.ExpiresIn, 2*time.Hour, "refresh token expiry is used when Entra has none")
+}
+
+func TestGetOrRefreshOIDCTokenACRTemporaryFailureIsRetryable(t *testing.T) {
+	tests := []struct {
+		name      string
+		responder httpmock.Responder
+	}{
+		{"exchange 503", httpmock.NewStringResponder(http.StatusServiceUnavailable, "")},
+		{"exchange 429", httpmock.NewStringResponder(http.StatusTooManyRequests, "")},
+		{"exchange network error", httpmock.NewErrorResponder(errors.New("connection reset"))},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupOIDCEnv(t)
+			httpmock.Activate()
+			defer httpmock.DeactivateAndReset()
+			mockACRFlow(t, "acr-refresh-token")
+			httpmock.RegisterResponder("POST", testACRExchange, tt.responder)
+
+			cred, err := CreateOIDCCredential(azureCredWithRegistry(testACRTenant, "client", testACRRegistry), testHTTPClient)
+			require.NoError(t, err)
+			_, err = GetOrRefreshOIDCToken(cred, t.Context())
+			require.Error(t, err)
+			assert.False(t, cred.isRejected, "temporary failure does not reject the credential")
+
+			// ACR recovers.
+			httpmock.RegisterResponder("POST", testACRExchange,
+				httpmock.NewStringResponder(http.StatusOK, `{"refresh_token":"acr-refresh-token"}`))
+			token, err := GetOrRefreshOIDCToken(cred, t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, "acr-refresh-token", token)
+		})
+	}
+}
+
+func TestGetOrRefreshOIDCTokenACREntraTemporaryFailureIsRetryable(t *testing.T) {
+	setupOIDCEnv(t)
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+	mockACRFlow(t, "acr-refresh-token")
+	httpmock.RegisterResponder("POST", testACREntraPath, httpmock.NewStringResponder(http.StatusBadGateway, ""))
+
+	cred, err := CreateOIDCCredential(azureCredWithRegistry(testACRTenant, "client", testACRRegistry), testHTTPClient)
+	require.NoError(t, err)
+	_, err = GetOrRefreshOIDCToken(cred, t.Context())
+	require.Error(t, err)
+	assert.False(t, cred.isRejected, "temporary Entra failure does not reject the credential")
+}
+
+func TestGetOrRefreshOIDCTokenACRCanceledRequestIsRetryable(t *testing.T) {
+	setupOIDCEnv(t)
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+	mockACRFlow(t, "acr-refresh-token")
+
+	cred, err := CreateOIDCCredential(azureCredWithRegistry(testACRTenant, "client", testACRRegistry), testHTTPClient)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = GetOrRefreshOIDCToken(cred, ctx)
+	require.Error(t, err)
+	assert.False(t, cred.isRejected, "a canceled request does not reject the credential")
+}
+
+func TestGetOrRefreshOIDCTokenACRAuthFailureIsRejected(t *testing.T) {
+	setupOIDCEnv(t)
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+	mockACRFlow(t, "acr-refresh-token")
+	httpmock.RegisterResponder("POST", testACRExchange, httpmock.NewStringResponder(http.StatusUnauthorized, ""))
+
+	cred, err := CreateOIDCCredential(azureCredWithRegistry(testACRTenant, "client", testACRRegistry), testHTTPClient)
+	require.NoError(t, err)
+	_, err = GetOrRefreshOIDCToken(cred, t.Context())
+	require.Error(t, err)
+	assert.True(t, cred.isRejected, "an auth failure still rejects the credential")
+}
+
+func TestGetOrRefreshOIDCTokenAzureDevOpsTemporaryFailureStillRejects(t *testing.T) {
+	setupOIDCEnv(t)
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+	mockAzureOIDC(t, testACRTenant, "devops-token")
+	httpmock.RegisterResponder("POST", testACREntraPath, httpmock.NewStringResponder(http.StatusServiceUnavailable, ""))
+
+	cred, err := CreateOIDCCredential(azureCredWithURL(testACRTenant, "client", "https://pkgs.dev.azure.com/org/_packaging/feed/npm/registry"), testHTTPClient)
+	require.NoError(t, err)
+	_, err = GetOrRefreshOIDCToken(cred, t.Context())
+	require.Error(t, err)
+	assert.True(t, cred.isRejected, "Azure DevOps behavior is unchanged")
 }
