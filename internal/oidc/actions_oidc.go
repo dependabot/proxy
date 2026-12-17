@@ -406,9 +406,10 @@ func GetACRRefreshToken(ctx context.Context, registry, tenantID string, entraTok
 	}
 
 	// Cache the refresh token no longer than the Entra token or its own expiry.
+	// Without an Entra expiry, use the refresh token's own expiry.
 	expiresIn := entraToken.ExpiresIn
 	if exp, ok := jwtExpiry(exchangeResp.RefreshToken); ok {
-		if untilExp := time.Until(exp); untilExp < expiresIn {
+		if untilExp := time.Until(exp); expiresIn <= 0 || untilExp < expiresIn {
 			expiresIn = untilExp
 		}
 	}

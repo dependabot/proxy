@@ -94,11 +94,15 @@ func (c *OIDCCredential) IsACR() bool {
 	return ok && params.ACRRegistry != ""
 }
 
-// ACRTokenAllowedForHost reports whether the ACR refresh token may be sent to
-// host. The token is only for its own login server.
-func (c *OIDCCredential) ACRTokenAllowedForHost(host string) bool {
+// ACRTokenAllowedForURL reports whether the ACR refresh token may be sent to
+// u. The token is only for https://<login server> on the default port.
+func (c *OIDCCredential) ACRTokenAllowedForURL(u *url.URL) bool {
 	params, ok := c.parameters.(*AzureOIDCParameters)
-	return ok && params.ACRRegistry != "" && strings.EqualFold(host, params.ACRRegistry)
+	if !ok || params.ACRRegistry == "" || u == nil {
+		return false
+	}
+	port := u.Port()
+	return u.Scheme == "https" && strings.EqualFold(u.Hostname(), params.ACRRegistry) && (port == "" || port == "443")
 }
 
 // acrLoginServer returns the Azure Container Registry login server configured

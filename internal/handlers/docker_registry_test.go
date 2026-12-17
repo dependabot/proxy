@@ -802,16 +802,18 @@ func TestDockerRegistryHandlerAzureOIDCForACR(t *testing.T) {
 			assert.Equal(t, "repository:myimage:metadata_read", req.URL.Query().Get("scope"))
 			return httpmock.NewStringResponse(http.StatusOK, `{"access_token":"`+accessToken+`"}`), nil
 		})
-	httpmock.RegisterResponder(http.MethodGet, "https://"+acrHost+"/v2/myimage/tags/list",
-		func(req *http.Request) (*http.Response, error) {
-			if req.Header.Get("Authorization") == "Bearer "+accessToken {
-				return httpmock.NewStringResponse(http.StatusOK, `{"name":"myimage","tags":["1.2.2"]}`), nil
-			}
-			resp := httpmock.NewStringResponse(http.StatusUnauthorized, `{}`)
-			resp.Header.Set("WWW-Authenticate",
-				`Bearer realm="https://`+acrHost+`/oauth2/token",service="`+acrHost+`",scope="repository:myimage:metadata_read"`)
-			return resp, nil
-		})
+	tagsList := func(req *http.Request) (*http.Response, error) {
+		if req.Header.Get("Authorization") == "Bearer "+accessToken {
+			return httpmock.NewStringResponse(http.StatusOK, `{"name":"myimage","tags":["1.2.2"]}`), nil
+		}
+		resp := httpmock.NewStringResponse(http.StatusUnauthorized, `{}`)
+		resp.Header.Set("WWW-Authenticate",
+			`Bearer realm="https://`+acrHost+`/oauth2/token",service="`+acrHost+`",scope="repository:myimage:metadata_read"`)
+		return resp, nil
+	}
+	// httpmock matches the port literally, so register both URL forms.
+	httpmock.RegisterResponder(http.MethodGet, "https://"+acrHost+"/v2/myimage/tags/list", tagsList)
+	httpmock.RegisterResponder(http.MethodGet, "https://"+acrHost+":443/v2/myimage/tags/list", tagsList)
 
 	handler := NewDockerRegistryHandler(config.Credentials{
 		{
@@ -822,14 +824,15 @@ func TestDockerRegistryHandlerAzureOIDCForACR(t *testing.T) {
 		},
 	}, testOIDCClient, nil)
 
-	for range 2 {
+	// Port-less and explicit :443 URLs are the same origin.
+	for _, origin := range []string{"https://" + acrHost, "https://" + acrHost + ":443"} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-			"https://"+acrHost+"/v2/myimage/tags/list", nil)
+			origin+"/v2/myimage/tags/list", nil)
 		proxyCtx := &goproxy.ProxyCtx{}
 		req = handleRequestAndClose(handler, req, proxyCtx)
 
 		rt, ok := proxyCtx.RoundTripper.(*dockerRegistryRoundTripper)
-		require.True(t, ok, "ACR OIDC credential uses the docker token flow")
+		require.True(t, ok, "ACR OIDC credential uses the docker token flow: "+origin)
 		transport := rt.transport.(*registry.BasicTransport)
 		assert.Equal(t, oidc.ACRRefreshTokenUsername, transport.Username)
 		assert.Equal(t, refreshToken, transport.Password)

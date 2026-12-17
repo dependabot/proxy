@@ -211,12 +211,40 @@ func TestTryAuthCredentialACRRejectsOtherHosts(t *testing.T) {
 
 	cred, err := CreateOIDCCredential(azureCredWithRegistry(testACRTenant, "client", testACRRegistry), testHTTPClient)
 	require.NoError(t, err)
-	assert.True(t, cred.ACRTokenAllowedForHost("MyRegistry.azurecr.io"))
-	assert.False(t, cred.ACRTokenAllowedForHost("attacker.example"))
+	for rawURL, allowed := range map[string]bool{
+		"https://myregistry.azurecr.io/v2/":      true,
+		"https://MyRegistry.azurecr.io:443/v2/":  true,
+		"http://myregistry.azurecr.io/v2/":       false,
+		"https://myregistry.azurecr.io:8443/v2/": false,
+		"https://attacker.example/v2/":           false,
+	} {
+		u, err := url.Parse(rawURL)
+		require.NoError(t, err)
+		assert.Equal(t, allowed, cred.ACRTokenAllowedForURL(u), rawURL)
+	}
 
 	r := NewOIDCRegistry(testHTTPClient)
-	req := httptest.NewRequestWithContext(t.Context(), "GET", "https://attacker.example/v2/myimage/tags/list", nil)
-	assert.False(t, r.TryAuthCredential(req, &goproxy.ProxyCtx{}, cred))
-	assert.Empty(t, req.Header.Get("Authorization"), "ACR refresh token is not sent to another host")
-	assert.Equal(t, 0, httpmock.GetTotalCallCount(), "no token is requested for another host")
+	for _, rawURL := range []string{
+		"https://attacker.example/v2/myimage/tags/list",
+		"http://" + testACRRegistry + "/v2/myimage/tags/list",
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), "GET", rawURL, nil)
+		assert.False(t, r.TryAuthCredential(req, &goproxy.ProxyCtx{}, cred), rawURL)
+		assert.Empty(t, req.Header.Get("Authorization"), "ACR refresh token is not sent to "+rawURL)
+	}
+	assert.Equal(t, 0, httpmock.GetTotalCallCount(), "no token is requested outside the HTTPS origin")
+}
+
+func TestGetACRRefreshTokenExpiryWithoutEntraExpiry(t *testing.T) {
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+
+	refreshToken := fakeJWT(time.Now().Add(3 * time.Hour))
+	httpmock.RegisterResponder("POST", testACRExchange,
+		httpmock.NewStringResponder(200, `{"refresh_token":"`+refreshToken+`"}`))
+
+	entra := &OIDCAccessToken{Token: "entra-token", ExpiresIn: 0}
+	token, err := GetACRRefreshToken(t.Context(), testACRRegistry, testACRTenant, entra, testHTTPClient)
+	require.NoError(t, err)
+	assert.Greater(t, token.ExpiresIn, 2*time.Hour, "refresh token expiry is used when Entra has none")
 }

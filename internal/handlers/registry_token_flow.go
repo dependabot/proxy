@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"github.com/elazarl/goproxy"
 	"github.com/stackrox/docker-registry-client/registry"
@@ -46,8 +45,8 @@ func tryACRTokenFlow(
 	registryType string,
 ) bool {
 	host := req.URL.Hostname()
-	if !credential.ACRTokenAllowedForHost(host) {
-		logging.RequestLogf(proxyCtx, "* not sending ACR refresh token to a different host (host: %s)", host)
+	if !credential.ACRTokenAllowedForURL(req.URL) {
+		logging.RequestLogf(proxyCtx, "* not sending ACR refresh token outside its HTTPS origin (host: %s)", host)
 		return false
 	}
 
@@ -58,7 +57,7 @@ func tryACRTokenFlow(
 	}
 
 	logging.RequestLogf(proxyCtx, "* authenticating %s request with OIDC ACR refresh token (host: %s)", registryType, host)
-	origin := &acrOriginTransport{next: next, host: host}
+	origin := &acrOriginTransport{next: next, credential: credential}
 	setTokenFlowRoundTripper(req, proxyCtx, origin, "", oidc.ACRRefreshTokenUsername, token)
 	return true
 }
@@ -67,14 +66,13 @@ func tryACRTokenFlow(
 // The token challenge realm and its redirects come from the server, so this
 // keeps the ACR refresh token from going to another host or over HTTP.
 type acrOriginTransport struct {
-	next http.RoundTripper
-	host string
+	next       http.RoundTripper
+	credential *oidc.OIDCCredential
 }
 
 func (t *acrOriginTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	port := req.URL.Port()
-	if req.URL.Scheme != "https" || !strings.EqualFold(req.URL.Hostname(), t.host) || (port != "" && port != "443") {
-		return nil, fmt.Errorf("refusing to send ACR credentials to %s://%s, expected https://%s", req.URL.Scheme, req.URL.Host, t.host)
+	if !t.credential.ACRTokenAllowedForURL(req.URL) {
+		return nil, fmt.Errorf("refusing to send ACR credentials to %s://%s", req.URL.Scheme, req.URL.Host)
 	}
 	return t.next.RoundTrip(req)
 }
