@@ -186,3 +186,45 @@ func TestHelmRegistryHandlerAzureOIDCACRRealmMustBeRegistryOrigin(t *testing.T) 
 	require.ErrorContains(t, err, "refusing to send ACR credentials")
 	assert.Equal(t, 0, realmCalls, "refresh token is not sent to the challenge realm")
 }
+
+func TestHelmRegistryHandlerKeepsDockerACRTransportOnSharedHost(t *testing.T) {
+	const acrHost = "myregistry.azurecr.io"
+	const tokenURL = "https://token.actions.example.com" //nolint:gosec // test URL
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", tokenURL)
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "request-token")
+
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+	httpmock.RegisterResponder(http.MethodGet, tokenURL,
+		httpmock.NewStringResponder(http.StatusOK, `{"count":1,"value":"github-token"}`))
+	// Each identity gets its own Entra token and ACR refresh token.
+	httpmock.RegisterResponder(http.MethodPost, "https://login.microsoftonline.com/acr-tenant/oauth2/v2.0/token",
+		func(req *http.Request) (*http.Response, error) {
+			require.NoError(t, req.ParseForm())
+			return httpmock.NewStringResponse(http.StatusOK,
+				`{"access_token":"entra-`+req.PostForm.Get("client_id")+`","expires_in":3600}`), nil
+		})
+	httpmock.RegisterResponder(http.MethodPost, "https://"+acrHost+"/oauth2/exchange",
+		func(req *http.Request) (*http.Response, error) {
+			require.NoError(t, req.ParseForm())
+			return httpmock.NewStringResponse(http.StatusOK,
+				`{"refresh_token":"refresh-`+req.PostForm.Get("access_token")+`"}`), nil
+		})
+
+	creds := config.Credentials{
+		{"type": "docker_registry", "registry": acrHost, "tenant-id": "acr-tenant", "client-id": "docker-client"},
+		{"type": "helm_registry", "registry": acrHost, "tenant-id": "acr-tenant", "client-id": "helm-client"},
+	}
+
+	// The proxy runs request handlers in registration order: Docker, then Helm.
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+		"https://"+acrHost+"/v2/myimage/manifests/1.2.2", nil)
+	proxyCtx := &goproxy.ProxyCtx{}
+	req = handleRequestAndClose(NewDockerRegistryHandler(creds, testOIDCClient, nil), req, proxyCtx)
+	handleRequestAndClose(NewHelmRegistryHandler(creds, testOIDCClient), req, proxyCtx)
+
+	rt, ok := proxyCtx.RoundTripper.(*dockerRegistryRoundTripper)
+	require.True(t, ok, "token flow transport is set")
+	transport := rt.transport.(*registry.BasicTransport)
+	assert.Equal(t, "refresh-entra-docker-client", transport.Password, "Docker identity is kept, not replaced by the Helm identity")
+}
