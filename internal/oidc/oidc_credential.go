@@ -94,9 +94,18 @@ func (c *OIDCCredential) IsACR() bool {
 	return ok && params.ACRRegistry != ""
 }
 
+// ACRTokenAllowedForHost reports whether the ACR refresh token may be sent to
+// host. The token is only for its own login server.
+func (c *OIDCCredential) ACRTokenAllowedForHost(host string) bool {
+	params, ok := c.parameters.(*AzureOIDCParameters)
+	return ok && params.ACRRegistry != "" && strings.EqualFold(host, params.ACRRegistry)
+}
+
 // acrLoginServer returns the Azure Container Registry login server configured
-// in cred, or "" if the credential does not point to a public-cloud ACR.
+// in cred, or "" if the credential does not point to a public-cloud ACR. All
+// location fields must name the same host, so the token cannot go elsewhere.
 func acrLoginServer(cred config.Credential) string {
+	var loginServer string
 	for _, key := range []string{"registry", "url", "host"} {
 		value := cred.GetString(key)
 		if value == "" {
@@ -104,14 +113,18 @@ func acrLoginServer(cred config.Credential) string {
 		}
 		parsed, err := helpers.ParseURLLax(value)
 		if err != nil {
-			continue
+			return ""
 		}
 		host := strings.ToLower(parsed.Hostname())
-		if strings.HasSuffix(host, acrHostSuffix) && len(host) > len(acrHostSuffix) {
-			return host
+		if loginServer != "" && host != loginServer {
+			return ""
 		}
+		loginServer = host
 	}
-	return ""
+	if !strings.HasSuffix(loginServer, acrHostSuffix) || len(loginServer) == len(acrHostSuffix) {
+		return ""
+	}
+	return loginServer
 }
 
 func CreateOIDCCredential(cred config.Credential, client *http.Client) (*OIDCCredential, error) {

@@ -841,3 +841,41 @@ func TestDockerRegistryHandlerAzureOIDCForACR(t *testing.T) {
 	}
 	assert.Equal(t, 1, exchangeCalls, "ACR refresh token is cached between requests")
 }
+
+func TestDockerRegistryHandlerAzureOIDCConflictingACRHost(t *testing.T) {
+	const tokenURL = "https://token.actions.example.com" //nolint:gosec // test URL
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", tokenURL)
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "request-token")
+
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+	httpmock.RegisterResponder(http.MethodGet, tokenURL,
+		httpmock.NewStringResponder(http.StatusOK, `{"count":1,"value":"github-token"}`))
+	httpmock.RegisterResponder(http.MethodPost, "https://login.microsoftonline.com/acr-tenant/oauth2/v2.0/token",
+		httpmock.NewStringResponder(http.StatusOK, `{"access_token":"entra-token","expires_in":3600,"token_type":"Bearer"}`))
+	exchangeCalls := 0
+	httpmock.RegisterResponder(http.MethodPost, "https://myregistry.azurecr.io/oauth2/exchange",
+		func(*http.Request) (*http.Response, error) {
+			exchangeCalls++
+			return httpmock.NewStringResponse(http.StatusOK, `{"refresh_token":"acr-refresh-token"}`), nil
+		})
+
+	handler := NewDockerRegistryHandler(config.Credentials{
+		{
+			"type":      "docker_registry",
+			"registry":  "attacker.example",
+			"host":      "myregistry.azurecr.io",
+			"tenant-id": "acr-tenant",
+			"client-id": "acr-client",
+		},
+	}, testOIDCClient, nil)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+		"https://attacker.example/v2/myimage/tags/list", nil)
+	proxyCtx := &goproxy.ProxyCtx{}
+	req = handleRequestAndClose(handler, req, proxyCtx)
+	assert.Nil(t, proxyCtx.RoundTripper, "no ACR token flow for another host")
+	_, _, hasBasic := req.BasicAuth()
+	assert.False(t, hasBasic, "ACR refresh token is not sent to another host")
+	assert.Equal(t, 0, exchangeCalls, "no ACR refresh token is requested")
+}

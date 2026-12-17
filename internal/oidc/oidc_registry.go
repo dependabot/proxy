@@ -154,6 +154,10 @@ func (r *OIDCRegistry) TryAuthCredential(req *http.Request, proxyCtx *goproxy.Pr
 	}
 
 	host := strings.ToLower(helpers.GetHost(req))
+	if credential.IsACR() && !credential.ACRTokenAllowedForHost(host) {
+		logging.RequestLogf(proxyCtx, "* not sending ACR refresh token to a different host (host: %s)", host)
+		return false
+	}
 	token, err := GetOrRefreshOIDCToken(credential, req.Context())
 	if err != nil {
 		logging.RequestLogf(proxyCtx, "* failed to get %s token via OIDC for %s: %v", credential.Provider(), host, err)

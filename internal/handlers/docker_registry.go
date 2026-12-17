@@ -240,6 +240,10 @@ func (h *DockerRegistryHandler) tryOIDCCredential(
 	if credential == nil || !credential.IsACR() {
 		return h.oidcRegistry.TryAuthCredential(req, proxyCtx, credential)
 	}
+	if !credential.ACRTokenAllowedForHost(req.URL.Hostname()) {
+		logging.RequestLogf(proxyCtx, "* not sending ACR refresh token to a different host (host: %s)", req.URL.Hostname())
+		return false
+	}
 
 	token, err := oidc.GetOrRefreshOIDCToken(credential, req.Context())
 	if err != nil {

@@ -69,7 +69,10 @@ func TestAcrLoginServer(t *testing.T) {
 		{"registry URL", config.Credential{"registry": "https://MyRegistry.azurecr.io"}, "myregistry.azurecr.io"},
 		{"url with path", config.Credential{"url": "https://myregistry.azurecr.io/helm/chart"}, "myregistry.azurecr.io"},
 		{"host", config.Credential{"host": "myregistry.azurecr.io"}, "myregistry.azurecr.io"},
-		{"registry wins over url", config.Credential{"registry": "a.azurecr.io", "url": "https://b.azurecr.io"}, "a.azurecr.io"},
+		{"same host in all fields", config.Credential{"registry": "a.azurecr.io", "url": "https://a.azurecr.io/x", "host": "a.azurecr.io"}, "a.azurecr.io"},
+		{"conflicting ACR hosts", config.Credential{"registry": "a.azurecr.io", "url": "https://b.azurecr.io"}, ""},
+		{"non-ACR registry with ACR host", config.Credential{"registry": "attacker.example", "host": "myregistry.azurecr.io"}, ""},
+		{"ACR registry with non-ACR url", config.Credential{"registry": "myregistry.azurecr.io", "url": "https://attacker.example"}, ""},
 		{"azure devops", config.Credential{"url": "https://pkgs.dev.azure.com/org/_packaging/feed/npm/registry"}, ""},
 		{"suffix only", config.Credential{"registry": "azurecr.io"}, ""},
 		{"lookalike host", config.Credential{"registry": "myregistry.azurecr.io.example.com"}, ""},
@@ -181,4 +184,22 @@ func TestTryAuthCredentialACRUsesBasicAuth(t *testing.T) {
 	require.True(t, ok, "ACR refresh token is sent as basic auth, not as a bearer token")
 	assert.Equal(t, ACRRefreshTokenUsername, user)
 	assert.Equal(t, "acr-refresh-token", pass)
+}
+
+func TestTryAuthCredentialACRRejectsOtherHosts(t *testing.T) {
+	setupOIDCEnv(t)
+	httpmock.Activate()
+	defer httpmock.DeactivateAndReset()
+	mockACRFlow(t, "acr-refresh-token")
+
+	cred, err := CreateOIDCCredential(azureCredWithRegistry(testACRTenant, "client", testACRRegistry), testHTTPClient)
+	require.NoError(t, err)
+	assert.True(t, cred.ACRTokenAllowedForHost("MyRegistry.azurecr.io"))
+	assert.False(t, cred.ACRTokenAllowedForHost("attacker.example"))
+
+	r := NewOIDCRegistry(testHTTPClient)
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "https://attacker.example/v2/myimage/tags/list", nil)
+	assert.False(t, r.TryAuthCredential(req, &goproxy.ProxyCtx{}, cred))
+	assert.Empty(t, req.Header.Get("Authorization"), "ACR refresh token is not sent to another host")
+	assert.Equal(t, 0, httpmock.GetTotalCallCount(), "no token is requested for another host")
 }
