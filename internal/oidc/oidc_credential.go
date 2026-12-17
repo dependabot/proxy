@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/dependabot/proxy/internal/config"
+	"github.com/dependabot/proxy/internal/helpers"
 )
 
 type OIDCParameters interface {
@@ -18,6 +20,9 @@ type OIDCParameters interface {
 type AzureOIDCParameters struct {
 	TenantID string
 	ClientID string
+	// ACRRegistry is the ACR login server (e.g. myregistry.azurecr.io), or ""
+	// for Azure DevOps. ACR needs a different scope and a token exchange.
+	ACRRegistry string
 }
 
 func (a *AzureOIDCParameters) Name() string {
@@ -82,6 +87,50 @@ func (c *OIDCCredential) Provider() string {
 	return c.parameters.Name()
 }
 
+// IsACR reports whether the credential's token is an ACR refresh token. Send
+// it as the password of ACRRefreshTokenUsername, not as a bearer token.
+func (c *OIDCCredential) IsACR() bool {
+	params, ok := c.parameters.(*AzureOIDCParameters)
+	return ok && params.ACRRegistry != ""
+}
+
+// ACRTokenAllowedForURL reports whether the ACR refresh token may be sent to
+// u. The token is only for https://<login server> on the default port.
+func (c *OIDCCredential) ACRTokenAllowedForURL(u *url.URL) bool {
+	params, ok := c.parameters.(*AzureOIDCParameters)
+	if !ok || params.ACRRegistry == "" || u == nil {
+		return false
+	}
+	port := u.Port()
+	return u.Scheme == "https" && strings.EqualFold(u.Hostname(), params.ACRRegistry) && (port == "" || port == "443")
+}
+
+// acrLoginServer returns the Azure Container Registry login server configured
+// in cred, or "" if the credential does not point to a public-cloud ACR. All
+// location fields must name the same host, so the token cannot go elsewhere.
+func acrLoginServer(cred config.Credential) string {
+	var loginServer string
+	for _, key := range []string{"registry", "url", "host"} {
+		value := cred.GetString(key)
+		if value == "" {
+			continue
+		}
+		parsed, err := helpers.ParseURLLax(value)
+		if err != nil {
+			return ""
+		}
+		host := strings.ToLower(parsed.Hostname())
+		if host == "" || (loginServer != "" && host != loginServer) {
+			return ""
+		}
+		loginServer = host
+	}
+	if !strings.HasSuffix(loginServer, acrHostSuffix) || len(loginServer) == len(acrHostSuffix) {
+		return ""
+	}
+	return loginServer
+}
+
 func CreateOIDCCredential(cred config.Credential, client *http.Client) (*OIDCCredential, error) {
 	if err := validateHTTPClient(client); err != nil {
 		return nil, err
@@ -119,8 +168,9 @@ func CreateOIDCCredential(cred config.Credential, client *http.Client) (*OIDCCre
 	switch {
 	case tenantID != "" && clientID != "":
 		parameters = &AzureOIDCParameters{
-			TenantID: tenantID,
-			ClientID: clientID,
+			TenantID:    tenantID,
+			ClientID:    clientID,
+			ACRRegistry: acrLoginServer(cred),
 		}
 	case jfrogOidcProviderName != "" && feedUrl != "":
 		// jfrog domain is extracted from feed url
@@ -207,7 +257,11 @@ func GetOrRefreshOIDCToken(cred *OIDCCredential, ctx context.Context) (string, e
 	var err error
 	switch params := cred.parameters.(type) {
 	case *AzureOIDCParameters:
-		oidcAccessToken, err = GetAzureAccessTokenForDevOps(ctx, *params, cred.httpClient)
+		if params.ACRRegistry != "" {
+			oidcAccessToken, err = GetAzureACRRefreshToken(ctx, *params, cred.httpClient)
+		} else {
+			oidcAccessToken, err = GetAzureAccessTokenForDevOps(ctx, *params, cred.httpClient)
+		}
 	case *JFrogOIDCParameters:
 		oidcAccessToken, err = GetJFrogAccessTokenForDevOps(ctx, *params, cred.httpClient)
 	case *AWSOIDCParameters:
@@ -221,7 +275,10 @@ func GetOrRefreshOIDCToken(cred *OIDCCredential, ctx context.Context) (string, e
 	}
 
 	if err != nil {
-		cred.isRejected = true
+		// Keep ACR retryable after a temporary failure of one of its token calls.
+		if !cred.IsACR() || !isTemporaryTokenError(err) {
+			cred.isRejected = true
+		}
 		return "", fmt.Errorf("failed to get %s access token: %w", cred.Provider(), err)
 	}
 

@@ -7,12 +7,12 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
 	"github.com/elazarl/goproxy"
-	"github.com/stackrox/docker-registry-client/registry"
 
 	"github.com/dependabot/proxy/internal/config"
 	"github.com/dependabot/proxy/internal/helpers"
@@ -36,6 +36,7 @@ type DockerRegistryHandler struct {
 	credentials     []*dockerRegistryCredentials
 	oidcCredentials []*dockerOIDCCredential
 	transport       http.RoundTripper
+	tokenTimeout    time.Duration
 	oidcRegistry    *oidc.OIDCRegistry
 }
 
@@ -45,6 +46,7 @@ func NewDockerRegistryHandler(creds config.Credentials, client *http.Client, get
 	handler := DockerRegistryHandler{
 		credentials:  []*dockerRegistryCredentials{},
 		transport:    client.Transport,
+		tokenTimeout: client.Timeout,
 		oidcRegistry: oidcRegistry,
 	}
 
@@ -140,7 +142,7 @@ func (h *DockerRegistryHandler) HandleRequest(req *http.Request, proxyCtx *gopro
 	}
 
 	oidcCredential := h.oidcRegistry.CredentialForRequest(req)
-	if h.oidcRegistry.TryAuthCredential(req, proxyCtx, oidcCredential) {
+	if h.tryOIDCCredential(req, proxyCtx, oidcCredential) {
 		return req, nil
 	}
 	if hasUsableAuthorization(req) {
@@ -219,7 +221,7 @@ func (h *DockerRegistryHandler) authenticateHostFallback(req *http.Request, prox
 	if oidcCredential != nil {
 		logging.RequestLogf(proxyCtx, "* no docker registry credential path matched, trying host fallback OIDC credential (host: %s, credential path: %s)",
 			req.URL.Hostname(), oidcCredential.path)
-		if h.oidcRegistry.TryAuthCredential(req, proxyCtx, oidcCredential.credential) {
+		if h.tryOIDCCredential(req, proxyCtx, oidcCredential.credential) {
 			return
 		}
 	}
@@ -228,6 +230,19 @@ func (h *DockerRegistryHandler) authenticateHostFallback(req *http.Request, prox
 			req.URL.Hostname(), staticCredential.path)
 		h.authenticateWithCredential(req, proxyCtx, staticCredential, matchedPath)
 	}
+}
+
+// tryOIDCCredential authenticates req with an OIDC credential. An ACR refresh
+// token goes through the Docker token flow, like a static username/password.
+func (h *DockerRegistryHandler) tryOIDCCredential(
+	req *http.Request,
+	proxyCtx *goproxy.ProxyCtx,
+	credential *oidc.OIDCCredential,
+) bool {
+	if credential != nil && credential.IsACR() {
+		return tryACRTokenFlow(req, proxyCtx, credential, h.transport, h.tokenTimeout, "docker registry")
+	}
+	return h.oidcRegistry.TryAuthCredential(req, proxyCtx, credential)
 }
 
 func (h *DockerRegistryHandler) authenticateWithCredential(
@@ -243,19 +258,7 @@ func (h *DockerRegistryHandler) authenticateWithCredential(
 	}
 
 	logging.RequestLogf(proxyCtx, "* authenticating docker registry request (host: %s)", req.URL.Hostname())
-	transport := &registry.BasicTransport{
-		Transport: &registry.TokenTransport{
-			Transport: h.transport,
-			Username:  cred.getUsername(),
-			Password:  cred.getPassword(),
-		},
-		URL:      (&url.URL{Scheme: req.URL.Scheme, Host: req.URL.Host}).String() + matchedPath,
-		Username: cred.getUsername(),
-		Password: cred.getPassword(),
-	}
-	proxyCtx.RoundTripper = &dockerRegistryRoundTripper{
-		transport: transport,
-	}
+	setTokenFlowRoundTripper(req, proxyCtx, h.transport, matchedPath, cred.getUsername(), cred.getPassword())
 }
 
 func dockerCredentialMatchesRequest(
