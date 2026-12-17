@@ -378,7 +378,12 @@ func GetACRRefreshToken(ctx context.Context, registry, tenantID string, entraTok
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", "dependabot-proxy/1.0")
 
-	resp, err := client.Do(req)
+	// Do not follow redirects: a 307/308 would resend the Entra token in the body.
+	noRedirectClient := *client
+	noRedirectClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	resp, err := noRedirectClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute ACR exchange request: %w", err)
 	}

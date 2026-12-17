@@ -879,3 +879,63 @@ func TestDockerRegistryHandlerAzureOIDCConflictingACRHost(t *testing.T) {
 	assert.False(t, hasBasic, "ACR refresh token is not sent to another host")
 	assert.Equal(t, 0, exchangeCalls, "no ACR refresh token is requested")
 }
+
+func TestDockerRegistryHandlerAzureOIDCACRRealmMustBeRegistryOrigin(t *testing.T) {
+	const (
+		tokenURL = "https://token.actions.example.com" //nolint:gosec // test URL
+		acrHost  = "myregistry.azurecr.io"
+	)
+
+	for _, realm := range []string{
+		"https://other.example/oauth2/token",
+		"http://" + acrHost + "/oauth2/token",
+		"https://" + acrHost + ":8443/oauth2/token",
+	} {
+		t.Run(realm, func(t *testing.T) {
+			t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", tokenURL)
+			t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "request-token")
+			httpmock.Activate()
+			defer httpmock.DeactivateAndReset()
+			httpmock.RegisterResponder(http.MethodGet, tokenURL,
+				httpmock.NewStringResponder(http.StatusOK, `{"count":1,"value":"github-token"}`))
+			httpmock.RegisterResponder(http.MethodPost, "https://login.microsoftonline.com/acr-tenant/oauth2/v2.0/token",
+				httpmock.NewStringResponder(http.StatusOK, `{"access_token":"entra-token","expires_in":3600,"token_type":"Bearer"}`))
+			httpmock.RegisterResponder(http.MethodPost, "https://"+acrHost+"/oauth2/exchange",
+				httpmock.NewStringResponder(http.StatusOK, `{"refresh_token":"acr-refresh-token"}`))
+			httpmock.RegisterResponder(http.MethodGet, "https://"+acrHost+"/v2/myimage/tags/list",
+				func(*http.Request) (*http.Response, error) {
+					resp := httpmock.NewStringResponse(http.StatusUnauthorized, `{}`)
+					resp.Header.Set("WWW-Authenticate", `Bearer realm="`+realm+`",service="`+acrHost+`"`)
+					return resp, nil
+				})
+			realmCalls := 0
+			httpmock.RegisterResponder(http.MethodGet, realm,
+				func(*http.Request) (*http.Response, error) {
+					realmCalls++
+					return httpmock.NewStringResponse(http.StatusOK, `{"access_token":"stolen"}`), nil
+				})
+
+			handler := NewDockerRegistryHandler(config.Credentials{
+				{
+					"type":      "docker_registry",
+					"registry":  acrHost,
+					"tenant-id": "acr-tenant",
+					"client-id": "acr-client",
+				},
+			}, testOIDCClient, nil)
+
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+				"https://"+acrHost+"/v2/myimage/tags/list", nil)
+			proxyCtx := &goproxy.ProxyCtx{}
+			req = handleRequestAndClose(handler, req, proxyCtx)
+			require.NotNil(t, proxyCtx.RoundTripper)
+
+			resp, err := proxyCtx.RoundTripper.RoundTrip(req, proxyCtx)
+			if resp != nil {
+				require.NoError(t, resp.Body.Close())
+			}
+			require.ErrorContains(t, err, "refusing to send ACR credentials")
+			assert.Equal(t, 0, realmCalls, "refresh token is not sent to the challenge realm")
+		})
+	}
+}

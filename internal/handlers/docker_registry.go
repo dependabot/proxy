@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -252,8 +253,25 @@ func (h *DockerRegistryHandler) tryOIDCCredential(
 	}
 
 	logging.RequestLogf(proxyCtx, "* authenticating docker registry request with OIDC ACR refresh token (host: %s)", req.URL.Hostname())
-	h.setTokenFlowRoundTripper(req, proxyCtx, "", oidc.ACRRefreshTokenUsername, token)
+	origin := &acrOriginTransport{next: h.transport, host: req.URL.Hostname()}
+	h.setTokenFlowRoundTripper(req, proxyCtx, origin, "", oidc.ACRRefreshTokenUsername, token)
 	return true
+}
+
+// acrOriginTransport only lets requests to the registry's HTTPS origin through.
+// The token challenge realm and its redirects come from the server, so this
+// keeps the ACR refresh token from going to another host or over HTTP.
+type acrOriginTransport struct {
+	next http.RoundTripper
+	host string
+}
+
+func (t *acrOriginTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	port := req.URL.Port()
+	if req.URL.Scheme != "https" || !strings.EqualFold(req.URL.Hostname(), t.host) || (port != "" && port != "443") {
+		return nil, fmt.Errorf("refusing to send ACR credentials to %s://%s, expected https://%s", req.URL.Scheme, req.URL.Host, t.host)
+	}
+	return t.next.RoundTrip(req)
 }
 
 func (h *DockerRegistryHandler) authenticateWithCredential(
@@ -269,7 +287,7 @@ func (h *DockerRegistryHandler) authenticateWithCredential(
 	}
 
 	logging.RequestLogf(proxyCtx, "* authenticating docker registry request (host: %s)", req.URL.Hostname())
-	h.setTokenFlowRoundTripper(req, proxyCtx, matchedPath, cred.getUsername(), cred.getPassword())
+	h.setTokenFlowRoundTripper(req, proxyCtx, h.transport, matchedPath, cred.getUsername(), cred.getPassword())
 }
 
 // setTokenFlowRoundTripper sends req with basic auth and, on a bearer
@@ -277,11 +295,12 @@ func (h *DockerRegistryHandler) authenticateWithCredential(
 func (h *DockerRegistryHandler) setTokenFlowRoundTripper(
 	req *http.Request,
 	proxyCtx *goproxy.ProxyCtx,
+	next http.RoundTripper,
 	matchedPath, username, password string,
 ) {
 	transport := &registry.BasicTransport{
 		Transport: &registry.TokenTransport{
-			Transport: h.transport,
+			Transport: next,
 			Username:  username,
 			Password:  password,
 		},

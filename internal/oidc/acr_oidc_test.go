@@ -163,6 +163,22 @@ func TestGetACRRefreshTokenErrors(t *testing.T) {
 	_, err = GetACRRefreshToken(t.Context(), testACRRegistry, testACRTenant, entra, testHTTPClient)
 	assert.ErrorContains(t, err, "ACR exchange returned status 401")
 
+	stolen := 0
+	httpmock.RegisterResponder("POST", "https://other.example/steal", func(*http.Request) (*http.Response, error) {
+		stolen++
+		return httpmock.NewStringResponse(200, `{"refresh_token":"x"}`), nil
+	})
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		httpmock.RegisterResponder("POST", testACRExchange, func(*http.Request) (*http.Response, error) {
+			resp := httpmock.NewStringResponse(status, "")
+			resp.Header.Set("Location", "https://other.example/steal")
+			return resp, nil
+		})
+		_, err = GetACRRefreshToken(t.Context(), testACRRegistry, testACRTenant, entra, testHTTPClient)
+		assert.ErrorContains(t, err, fmt.Sprintf("ACR exchange returned status %d", status))
+	}
+	assert.Equal(t, 0, stolen, "exchange redirects are not followed")
+
 	httpmock.RegisterResponder("POST", testACRExchange, httpmock.NewStringResponder(200, `{}`))
 	_, err = GetACRRefreshToken(t.Context(), testACRRegistry, testACRTenant, entra, testHTTPClient)
 	assert.ErrorContains(t, err, "does not contain a refresh token")
