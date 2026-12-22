@@ -243,6 +243,10 @@ func TestPythonDownloadPrefixFromSimpleLinkRejectsUnscopedLinks(t *testing.T) {
 			name: "different first path segment",
 			link: "https://pkgs.example.com/other-org/project-id/_packaging/feed-id/pypi/download/my-package/1.0.0/my-package-1.0.0.whl",
 		},
+		{
+			name: "case-only scope change on a non-Azure host",
+			link: "https://pkgs.example.com/My-Org/project-id/_packaging/feed-id/pypi/download/my-package/1.0.0/my-package-1.0.0.whl",
+		},
 	}
 
 	for _, tt := range tests {

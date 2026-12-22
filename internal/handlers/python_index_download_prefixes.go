@@ -157,13 +157,25 @@ func resolveSameScopedURL(link string, baseURL *url.URL) (*url.URL, bool) {
 	}
 
 	resolved := baseURL.ResolveReference(parsedLink)
-	if resolved.Scheme != "https" || !sameOrigin(baseURL, resolved) || firstPathSegment(baseURL.Path) != firstPathSegment(resolved.Path) {
+	if resolved.Scheme != "https" || !sameOrigin(baseURL, resolved) ||
+		!samePythonIndexScope(baseURL, resolved) {
 		return nil, false
 	}
 	resolved.Fragment = ""
 	resolved.User = nil
 
 	return resolved, true
+}
+
+func samePythonIndexScope(a, b *url.URL) bool {
+	aScope := firstPathSegment(a.Path)
+	bScope := firstPathSegment(b.Path)
+	// Azure DevOps organization names are case-insensitive; other index scopes
+	// retain their existing case-sensitive comparison.
+	if strings.EqualFold(a.Hostname(), "pkgs.dev.azure.com") {
+		return strings.EqualFold(aScope, bScope)
+	}
+	return aScope == bScope
 }
 
 // pythonDownloadPrefixPath recognizes Azure Artifacts package download URLs,
