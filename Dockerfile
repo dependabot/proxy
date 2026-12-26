@@ -1,6 +1,7 @@
 FROM docker.io/library/golang:1.27.3-alpine3.23 AS builder-base
 
-ENV GOOS=linux GOARCH=amd64
+ARG TARGETARCH
+ENV GOOS=linux GOARCH=$TARGETARCH
 
 WORKDIR $GOPATH/src/github.com/dependabot/proxy
 
