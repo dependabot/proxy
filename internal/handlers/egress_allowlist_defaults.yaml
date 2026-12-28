@@ -413,6 +413,8 @@ ecosystem_default_domains:
     - repo.packagist.org
     - packagist.org
     - packages.drupal.org
+    # Public Drupal Git forge hosting Composer source repositories.
+    - git.drupalcode.org
     - wpackagist.org
     - repo.wp-packages.org
     - asset-packagist.org
