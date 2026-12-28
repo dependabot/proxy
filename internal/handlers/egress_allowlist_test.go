@@ -655,6 +655,7 @@ func TestEgressAllowlist_ProdBlockedHostsNowAllowed(t *testing.T) {
 			"https://git.sr.ht/~owner/repo",
 			"https://gitlab.com/group/project.git/info/refs",
 			"https://gitlab.freedesktop.org/group/project",
+			"https://git.drupalcode.org/project/drupal.git/info/refs?service=git-upload-pack",
 			"https://foss.heptapod.net/pypy/pypy",
 		},
 		"jvm repositories": {
@@ -744,6 +745,7 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 		"https://evil.bitbucket.org/team/repo",
 		"https://evil.codeberg.org/owner/repo",
 		"https://evil.gitlab.com/group/project",
+		"https://evil.git.drupalcode.org/project/drupal",
 		"https://evil.releases.bazel.build/payload",
 		"https://evil.go.dev/payload",
 		"https://evil.data.nuget.org/payload",
@@ -807,6 +809,7 @@ func TestEgressAllowlist_NewEntriesDoNotWidenBeyondExactHosts(t *testing.T) {
 		"https://attacker.artifacts.atlassian.com/maven",
 		"https://attacker.huaweicloud.com/repository/npm",
 		"https://attacker.julialang.org/bin",
+		"https://attacker.drupalcode.org/project/drupal",
 		"https://attacker.external-secrets.io/payload",
 		"https://attacker.traefik.io/payload",
 		"https://attacker.tigera.io/payload",
